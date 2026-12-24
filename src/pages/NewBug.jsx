@@ -7,7 +7,7 @@ import { validateAttachments, MAX_ATTACHMENTS } from "../utils/helpers";
 import { PRIORITIES, BUG_TYPES as TYPES, PRIORITY_COLORS } from "../utils/constants";
 import { AssigneeSelect, BugMetaFields, WatchersPicker } from "../components/BugMetaFields";
 import { loadProjectMembers } from "../utils/members";
-import { canWriteBugs, projectRole, CONTRIBUTE_REASON } from "../utils/permissions";
+import { canWriteBugs, CONTRIBUTE_REASON } from "../utils/permissions";
 import { useAuth } from "../context/Authcontext.jsx";
 import toast from "react-hot-toast";
 
@@ -156,7 +156,6 @@ export default function NewBug() {
   };
 
   const selectedProject = ctxProjectObj || projects.find(p => p._id === form.project) || null;
-  const myRole = projectRole(user, selectedProject);
   const canWrite = !selectedProject || canWriteBugs(user, selectedProject);
 
   const hasContext = ctxProject || ctxModule || ctxFeature;
