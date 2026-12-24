@@ -229,9 +229,9 @@ export default function Projects() {
       )}
 
       {loading ? (
-        <div role="status" aria-label="Loading projects" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div role="status" aria-label="Loading projects" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {[1,2,3].map(i => (
-            <div key={i} aria-hidden="true" className="h-52 rounded-2xl bg-notion-surface border border-notion-border animate-pulse" />
+            <div key={i} aria-hidden="true" className="h-44 rounded-lg skeleton border border-notion-border" />
           ))}
         </div>
       ) : visibleProjects.length === 0 ? (
@@ -253,14 +253,14 @@ export default function Projects() {
             : <button type="button" onClick={() => setShowCreate(true)} className="btn-primary btn-sm">Create Project</button>}
         </motion.div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {visibleProjects.map((project, i) => (
             <motion.article
               key={project._id}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: Math.min(i, 10) * 0.05 }}
-              className="group relative bg-notion-surface border border-notion-border rounded-lg overflow-hidden hover:border-notion-muted/60 transition-colors duration-150"
+              className="group relative bg-notion-surface border border-notion-border rounded-lg overflow-hidden cursor-pointer hover:border-notion-muted/60 hover:shadow-md hover:-translate-y-px focus-within:border-notion-accent focus-within:ring-2 focus-within:ring-notion-accent/25 transition duration-150"
             >
               <div className="p-4">
                 <div className="flex items-start justify-between mb-3">
@@ -273,7 +273,7 @@ export default function Projects() {
                       aria-label={`Manage members of ${project.name}`}
                       title="Manage members"
                       onClick={() => { setInviteProject(project); setUserSearch(''); setSearchResults([]); }}
-                      className="icon-btn"
+                      className="icon-btn relative z-10"
                     >
                       <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
@@ -285,7 +285,7 @@ export default function Projects() {
                         aria-label={`Delete project ${project.name}`}
                         title="Delete project"
                         onClick={() => setDeleteTarget(project)}
-                        className="icon-btn hover:text-red-500"
+                        className="icon-btn relative z-10 hover:text-red-500"
                       >
                         <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -296,7 +296,11 @@ export default function Projects() {
                 </div>
 
                 <h2 className="font-semibold text-sm leading-snug mb-1 line-clamp-1">
-                  <Link to={`/projects/${project._id}`} className="text-notion-text hover:text-notion-accent hover:underline">
+                  <Link
+                    to={`/projects/${project._id}`}
+                    aria-label={`Open project ${project.name}`}
+                    className="text-notion-text group-hover:text-notion-accent after:absolute after:inset-0 after:content-[''] focus:outline-none"
+                  >
                     {project.name}
                   </Link>
                 </h2>

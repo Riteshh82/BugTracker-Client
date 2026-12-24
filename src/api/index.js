@@ -59,6 +59,7 @@ export const createBug = (formData) =>
 export const updateBug = (id, data) => api.put(`/bugs/${id}`, data);
 export const deleteBug = (id) => api.delete(`/bugs/${id}`);
 export const restoreBug = (id) => api.put(`/bugs/${id}/restore`);
+export const permanentlyDeleteBug = (id) => api.delete(`/bugs/${id}/permanent`);
 export const getBugActivity = (id) => api.get(`/bugs/${id}/activity`);
 // Bulk update: { ids, updates } -> { success, updated, failed: [{ id, message }] }
 export const bulkUpdateBugs = (ids, updates) => api.patch('/bugs/bulk', { ids, updates });

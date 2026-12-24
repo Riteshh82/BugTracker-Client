@@ -6,7 +6,9 @@ import { ThemeProvider } from "./context/ThemeContext";
 import { SocketProvider } from "./context/Socketcontext";
 import { FilterProvider } from "./context/FilterContext";
 import Layout from "./components/layout/Layout";
+import ErrorBoundary from "./components/ErrorBoundary";
 
+const Landing = lazy(() => import("./pages/Landing"));
 const Login = lazy(() => import("./pages/Login"));
 const Register = lazy(() => import("./pages/Register"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
@@ -25,14 +27,24 @@ const Settings = lazy(() => import("./pages/Settings"));
 
 function PageLoading() {
   return (
-    <div role="status" aria-live="polite" className="min-h-[50vh] flex items-center justify-center bg-notion-bg">
-      <div className="flex flex-col items-center gap-4">
-        <div aria-hidden="true" className="w-7 h-7 border-2 border-zinc-400 border-t-transparent rounded-full animate-spin" />
-        <p className="text-notion-muted text-sm">Loading BugTrackr...</p>
+    <div role="status" aria-live="polite" aria-busy="true" className="min-h-[60vh] bg-notion-bg px-4 py-10">
+      <span className="sr-only">Loading BugTrackr…</span>
+      <div className="max-w-5xl mx-auto space-y-4" aria-hidden="true">
+        <div className="skeleton h-8 w-56 rounded-lg" />
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {[1, 2, 3, 4].map((i) => <div key={i} className="skeleton h-24 rounded-lg" />)}
+        </div>
+        <div className="skeleton h-64 rounded-lg" />
       </div>
     </div>
   );
 }
+
+const RootRoute = () => {
+  const { user, loading } = useAuth();
+  if (loading) return <PageLoading />;
+  return user ? <Navigate to="/dashboard" replace /> : <Landing />;
+};
 
 const PrivateRoute = ({ children }) => {
   const { user, loading } = useAuth();
@@ -56,19 +68,19 @@ function NotFound() {
     <div className="max-w-md mx-auto text-center py-24">
       <h1 className="text-2xl font-bold text-notion-text mb-2">Page not found</h1>
       <p className="text-notion-muted text-sm mb-6">That page does not exist or may have been moved.</p>
-      <Link to="/dashboard" className="btn-primary">Go to dashboard</Link>
+      <Link to="/" className="btn-primary">Go home</Link>
     </div>
   );
 }
 
 function AppRoutes() {
   return (
-    <Suspense fallback={<PageLoading />}>
+    <ErrorBoundary><Suspense fallback={<PageLoading />}>
       <Routes>
+        <Route path="/" element={<RootRoute />} />
         <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
         <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
-        <Route path="/" element={<PrivateRoute><Layout /></PrivateRoute>}>
-          <Route index element={<Navigate to="/dashboard" replace />} />
+        <Route element={<PrivateRoute><Layout /></PrivateRoute>}>
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="my-work" element={<MyWork />} />
           <Route path="inbox" element={<Inbox />} />
@@ -86,7 +98,7 @@ function AppRoutes() {
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>
-    </Suspense>
+    </Suspense></ErrorBoundary>
   );
 }
 

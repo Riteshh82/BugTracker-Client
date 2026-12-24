@@ -10,15 +10,15 @@ import toast from "react-hot-toast";
 import { useAuth } from "../context/Authcontext.jsx";
 import { useFilters } from "../context/FilterContext";
 
-import { PRIORITY_COLORS, STATUS_COLORS } from "../utils/constants";
+import { PRIORITY_COLORS, STATUS_COLORS, SEVERITY_COLORS, PRIORITIES, SEVERITIES, STATUSES } from "../utils/constants";
+import { seriesFromAggregate, pieSeries, bugsOverTimeSeries, hasChartData } from "../utils/dashboardData";
 import { Avatar } from "../components/ui";
-const TYPE_COLORS = ["#3f3f46", "#2563eb", "#059669"];
 
 const StatCard = ({ label, value, icon, color, sub }) => (
   <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="stat-card">
     <div className="flex items-center justify-between">
       <p className="text-xs text-notion-muted font-medium uppercase tracking-wide">{label}</p>
-      <span className="text-lg">{icon}</span>
+      {icon ? <span className="text-lg" aria-hidden="true">{icon}</span> : null}
     </div>
     <p className={`text-2xl font-semibold tracking-tight ${color || "text-notion-text"}`}>{value ?? "—"}</p>
     {sub && <p className="text-xs text-notion-muted">{sub}</p>}
@@ -36,6 +36,18 @@ const CustomTooltip = ({ active, payload, label }) => {
     </div>
   );
 };
+
+const ChartCard = ({ title, series, children, emptyMessage }) => (
+  <section className="card col-span-1" aria-label={title}>
+    <h2 className="text-sm font-semibold text-notion-text mb-1">{title}</h2>
+    {hasChartData(series) ? children : (
+      <div className="h-[200px] flex flex-col items-center justify-center text-center px-4">
+        <p className="text-sm font-medium text-notion-text">No data yet</p>
+        <p className="text-xs text-notion-muted mt-1">{emptyMessage || 'This chart fills in as bugs are reported.'}</p>
+      </div>
+    )}
+  </section>
+);
 
 export default function Dashboard() {
   const { user } = useAuth();
@@ -88,18 +100,25 @@ export default function Dashboard() {
 
   useEffect(() => { fetchAnalytics(); }, [fetchAnalytics]);
 
-  if (loading)
+  if (loading && !data)
     return (
-      <div role="status" aria-label="Loading dashboard" className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-        {[1, 2, 3, 4].map(i => <div key={i} aria-hidden="true" className="stat-card h-28 animate-pulse bg-notion-hover" />)}
+      <div role="status" aria-label="Loading dashboard" aria-busy="true" className="max-w-7xl mx-auto space-y-4">
+        <span className="sr-only">Loading dashboard…</span>
+        <div aria-hidden="true" className="skeleton h-10 w-64 rounded-lg" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map(i => <div key={i} aria-hidden="true" className="stat-card skeleton h-24" />)}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {[1, 2, 3].map(i => <div key={i} aria-hidden="true" className="card skeleton h-[260px]" />)}
+        </div>
       </div>
     );
 
-  const { stats, byPriority, byStatus, byType, bugsOverTime, topReporters } = data || {};
-  const pieByPriority = (byPriority || []).map(d => ({ name: d._id, value: d.count }));
-  const pieByType = (byType || []).map(d => ({ name: d._id, value: d.count }));
-  const barByStatus = (byStatus || []).map(d => ({ name: d._id, count: d.count, fill: STATUS_COLORS[d._id] || "#52525b" }));
-  const lineData = (bugsOverTime || []).map(d => ({ date: d._id?.slice(5), count: d.count }));
+  const { stats, byPriority, byStatus, bySeverity, bugsOverTime, topReporters } = data || {};
+  const pieByPriority = pieSeries(byPriority, PRIORITIES, PRIORITY_COLORS);
+  const pieBySeverity = pieSeries(bySeverity, SEVERITIES, SEVERITY_COLORS);
+  const barByStatus = seriesFromAggregate(byStatus, STATUSES, STATUS_COLORS);
+  const lineData = bugsOverTimeSeries(bugsOverTime, 30);
 
   return (
     <div className="max-w-7xl mx-auto space-y-4">
@@ -152,7 +171,7 @@ export default function Dashboard() {
       {error && (
         <div role="alert" className="error-banner">
           <span>{error}</span>
-          <button type="button" onClick={fetchAnalytics} className="btn-secondary btn-sm shrink-0">Retry</button>
+          <button type="button" onClick={fetchAnalytics} disabled={loading} className="btn-secondary btn-sm shrink-0">{loading ? "Retrying…" : "Retry"}</button>
         </div>
       )}
 
@@ -161,106 +180,85 @@ export default function Dashboard() {
       )}
 
       {/* Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard
-          label="Total Bugs"
-          value={stats?.totalBugs}
-          icon=""
-          color="text-notion-text"
-        />
-        <StatCard
-          label="Open"
-          value={stats?.openBugs}
-          icon=""
-          color="text-red-600 dark:text-red-400"
-          sub="Needs attention"
-        />
-        <StatCard
-          label="Resolved"
-          value={stats?.resolvedBugs}
-          icon=""
-          color="text-emerald-600 dark:text-emerald-400"
-          sub="Closed this period"
-        />
-        <StatCard
-          label="Reopened"
-          value={stats?.reopenedBugs}
-          icon=""
-          color="text-orange-600 dark:text-orange-400"
-          sub="Watch these"
-        />
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 -mt-4">
-        <StatCard
-          label="Assigned"
-          value={stats?.assignedBugs}
-          icon=""
-          color="text-violet-600 dark:text-violet-400"
-        />
-        <StatCard
-          label="Unassigned"
-          value={stats?.unassignedBugs}
-          icon=""
-          color="text-yellow-700 dark:text-yellow-400"
-        />
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3" aria-busy={loading}>
+        <StatCard label="Total Bugs" value={stats?.totalBugs} color="text-notion-text" />
+        <StatCard label="Open" value={stats?.openBugs} color="text-red-600 dark:text-red-400" sub="Needs attention" />
+        <StatCard label="Ready for Retest" value={stats?.readyForRetestBugs} color="text-pink-600 dark:text-pink-400" sub="QA queue" />
+        <StatCard label="Verified" value={stats?.verifiedBugs} color="text-emerald-600 dark:text-emerald-400" sub="Release-ready" />
+        <StatCard label="Overdue" value={stats?.overdueBugs} color="text-red-600 dark:text-red-400" sub="Past due date" />
+        <StatCard label="Due in 7 days" value={stats?.dueSoonBugs} color="text-amber-600 dark:text-amber-400" />
+        <StatCard label="Unassigned" value={stats?.unassignedBugs} color="text-yellow-700 dark:text-yellow-400" sub="Needs an owner" />
+        <StatCard label="Reopened" value={stats?.reopenedBugs} color="text-orange-600 dark:text-orange-400" sub="Watch these" />
       </div>
 
       {/* Charts row 1 */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="card col-span-1">
-          <h2 className="text-sm font-semibold text-notion-text mb-4">By Priority</h2>
-          <ResponsiveContainer width="100%" height={200}>
-            <PieChart>
-              <Pie data={pieByPriority} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={50} outerRadius={80} paddingAngle={3}>
-                {pieByPriority.map(entry => <Cell key={entry.name} fill={PRIORITY_COLORS[entry.name] || "#52525b"} />)}
-              </Pie>
-              <Tooltip content={<CustomTooltip />} />
-              <Legend formatter={v => <span className="text-xs text-notion-muted">{v}</span>} />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <ChartCard title="By Priority" series={pieByPriority}>
+          <div className="h-[220px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie data={pieByPriority} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={52} outerRadius={80} paddingAngle={3} isAnimationActive={false}>
+                  {pieByPriority.map(entry => <Cell key={entry.name} fill={entry.fill} />)}
+                </Pie>
+                <Tooltip content={<CustomTooltip />} />
+                <Legend formatter={v => <span className="text-xs text-notion-muted">{v}</span>} />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartCard>
 
-        <div className="card col-span-1">
-          <h2 className="text-sm font-semibold text-notion-text mb-4">By Type</h2>
-          <ResponsiveContainer width="100%" height={200}>
-            <PieChart>
-              <Pie data={pieByType} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={50} outerRadius={80} paddingAngle={3}>
-                {pieByType.map((entry, i) => <Cell key={entry.name} fill={TYPE_COLORS[i % TYPE_COLORS.length]} />)}
-              </Pie>
-              <Tooltip content={<CustomTooltip />} />
-              <Legend formatter={v => <span className="text-xs text-notion-muted">{v}</span>} />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
+        <ChartCard title="By Severity" series={pieBySeverity}>
+          <div className="h-[220px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie data={pieBySeverity} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={52} outerRadius={80} paddingAngle={3} isAnimationActive={false}>
+                  {pieBySeverity.map(entry => <Cell key={entry.name} fill={entry.fill} />)}
+                </Pie>
+                <Tooltip content={<CustomTooltip />} />
+                <Legend formatter={v => <span className="text-xs text-notion-muted">{v}</span>} />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartCard>
 
-        <div className="card col-span-1">
-          <h2 className="text-sm font-semibold text-notion-text mb-4">By Status</h2>
-          <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={barByStatus} barSize={20}>
-              <XAxis dataKey="name" tick={{ fill: "#888", fontSize: 10 }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fill: "#888", fontSize: 10 }} axisLine={false} tickLine={false} />
-              <Tooltip content={<CustomTooltip />} cursor={{ fill: "rgba(82,82,91,0.08)" }} />
-              <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                {barByStatus.map((entry, i) => <Cell key={i} fill={entry.fill} />)}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+        <ChartCard title="By Status" series={barByStatus}>
+          <div className="h-[220px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={barByStatus} barSize={18} margin={{ top: 8, right: 4, bottom: 24, left: -18 }}>
+                <XAxis dataKey="name" tick={{ fill: "#888", fontSize: 10 }} axisLine={false} tickLine={false} interval={0} angle={-28} textAnchor="end" height={48} />
+                <YAxis allowDecimals={false} tick={{ fill: "#888", fontSize: 10 }} axisLine={false} tickLine={false} />
+                <Tooltip content={<CustomTooltip />} cursor={{ fill: "rgba(82,82,91,0.08)" }} />
+                <Bar dataKey="count" name="Bugs" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                  {barByStatus.map(entry => <Cell key={entry.name} fill={entry.fill} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartCard>
       </div>
 
       {/* Bugs over time + top reporters */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="card md:col-span-2">
-          <h2 className="text-sm font-semibold text-notion-text mb-4">Bugs Over Time (30d)</h2>
-          <ResponsiveContainer width="100%" height={200}>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <section className="card md:col-span-2" aria-label="Bugs over time">
+          <h2 className="text-sm font-semibold text-notion-text mb-1">Bugs Over Time (30d)</h2>
+          {!hasChartData(lineData) ? (
+            <div className="h-[220px] flex flex-col items-center justify-center text-center px-4">
+              <p className="text-sm font-medium text-notion-text">No bugs reported in the last 30 days</p>
+              <p className="text-xs text-notion-muted mt-1">New reports will appear here day by day.</p>
+            </div>
+          ) : (
+          <div className="h-[220px]">
+          <ResponsiveContainer width="100%" height="100%">
             <LineChart data={lineData}>
               <XAxis dataKey="date" tick={{ fill: "#888", fontSize: 10 }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fill: "#888", fontSize: 10 }} axisLine={false} tickLine={false} />
               <Tooltip content={<CustomTooltip />} cursor={{ stroke: "#52525b", strokeWidth: 1, strokeDasharray: "4 4" }} />
-              <Line type="monotone" dataKey="count" stroke="#2563eb" strokeWidth={2} dot={{ fill: "#2563eb", r: 3 }} activeDot={{ r: 5 }} name="Bugs" />
+              <Line type="monotone" dataKey="count" stroke="#2563eb" strokeWidth={2} dot={false} activeDot={{ r: 5 }} name="Bugs" isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>
-        </div>
+          </div>
+          )}
+        </section>
 
         <div className="card">
           <h2 className="text-sm font-semibold text-notion-text mb-4">Top Reporters</h2>
