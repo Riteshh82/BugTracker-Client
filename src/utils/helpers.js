@@ -1,3 +1,5 @@
+import { API_ORIGIN } from '../api/axios';
+
 // Priority badge CSS class
 export const priorityClass = (p) => ({
   Blocker: 'badge-blocker',
@@ -54,4 +56,48 @@ export const avatarColor = (name = '') => {
   let hash = 0;
   for (let c of name) hash = c.charCodeAt(0) + ((hash << 5) - hash);
   return colors[Math.abs(hash) % colors.length];
+};
+
+
+// Only render attachment URLs we trust: https, or relative signed
+// /api/uploads/... (current) and legacy /uploads/... paths. Anything else
+// (http, javascript:, data:, protocol-relative, external hosts) is dropped.
+export const safeScreenshotUrl = (url) => {
+  if (!url || typeof url !== 'string') return null;
+  if (url.startsWith('/api/uploads/') || url.startsWith('/uploads/')) {
+    return API_ORIGIN ? `${API_ORIGIN}${url}` : url;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' ? url : null;
+  } catch {
+    return null;
+  }
+};
+
+export const MAX_ATTACHMENTS = 5;
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+export const isAllowedAttachment = (file) =>
+  file.type.startsWith('image/') ||
+  file.type === 'application/pdf' ||
+  /\.(png|jpe?g|gif|webp|svg|bmp|pdf)$/i.test(file.name);
+
+// Validate a batch being appended to `existingCount` files.
+// Returns { accepted: File[], errors: string[] }.
+export const validateAttachments = (incoming, existingCount = 0) => {
+  const accepted = [];
+  const errors = [];
+  for (const file of incoming) {
+    if (existingCount + accepted.length >= MAX_ATTACHMENTS) {
+      errors.push(`Maximum ${MAX_ATTACHMENTS} files allowed — "${file.name}" was not added.`);
+    } else if (!isAllowedAttachment(file)) {
+      errors.push(`"${file.name}" is not an image or PDF.`);
+    } else if (file.size > MAX_ATTACHMENT_BYTES) {
+      errors.push(`"${file.name}" is larger than 10MB.`);
+    } else {
+      accepted.push(file);
+    }
+  }
+  return { accepted, errors };
 };

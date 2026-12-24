@@ -1,34 +1,32 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { io } from "socket.io-client";
 import { useAuth } from "./Authcontext";
+import { SOCKET_URL } from "../api/axios";
 
-const SocketContext = createContext(null);
-
-const SOCKET_URL = import.meta.env.VITE_API_URL || "http://localhost:5001";
+const SocketContext = createContext({ socket: null });
 
 export const SocketProvider = ({ children }) => {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const [socket, setSocket] = useState(null);
 
   useEffect(() => {
-    if (!user) return;
-
+    if (!user || !token) {
+      setSocket(null);
+      return undefined;
+    }
+    // Identity comes from the verified handshake token; the client never
+    // asserts a user id / room. Reconnects whenever the token changes.
     const s = io(SOCKET_URL, {
       transports: ["websocket", "polling"],
       withCredentials: true,
+      auth: { token },
     });
-
-    s.on("connect", () => {
-      s.emit("join_room", user._id);
-    });
-
     setSocket(s);
-
     return () => {
       s.disconnect();
       setSocket(null);
     };
-  }, [user]);
+  }, [user, token]);
 
   return (
     <SocketContext.Provider value={{ socket }}>

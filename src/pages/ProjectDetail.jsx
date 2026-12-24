@@ -1,18 +1,27 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getProject, getModules, createModule, getFeatures, createFeature, deleteModule, deleteFeature, deleteProject } from '../api';
 import ConfirmModal from '../components/ConfirmModal';
+import { apiErrorMessage } from '../api/axios';
+import { useAuth } from '../context/Authcontext.jsx';
+import { canManageProject, canContribute, MANAGE_REASON, CONTRIBUTE_REASON } from '../utils/permissions';
+import useModalA11y from '../hooks/useModalA11y';
 import toast from 'react-hot-toast';
 
 const Modal = ({ open, onClose, title, children }) => {
+  const titleId = useId();
+  const dialogRef = useModalA11y(open, onClose);
   if (!open) return null;
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-box max-w-md" onClick={e => e.stopPropagation()}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
+        className="modal-box max-w-md" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between p-5 border-b border-notion-border">
-          <h3 className="text-base font-semibold">{title}</h3>
-          <button onClick={onClose} className="btn-ghost p-1"><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg></button>
+          <h2 id={titleId} className="text-base font-semibold text-notion-text">{title}</h2>
+          <button type="button" onClick={onClose} aria-label={`Close ${title} dialog`} className="icon-btn">
+            <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
         </div>
         <div className="p-5">{children}</div>
       </div>
@@ -23,6 +32,7 @@ const Modal = ({ open, onClose, title, children }) => {
 export default function ProjectDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [project, setProject] = useState(null);
   const [modules, setModules] = useState([]);
   const [features, setFeatures] = useState({});
@@ -37,16 +47,30 @@ export default function ProjectDetail() {
   const [confirmModule, setConfirmModule] = useState(null); // module object
   const [confirmFeature, setConfirmFeature] = useState(null); // { moduleId, feature }
   const [deleting, setDeleting] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [loadingProject, setLoadingProject] = useState(true);
 
-  useEffect(() => {
-    getProject(id).then(r => setProject(r.data.project)).catch(() => toast.error('Project not found'));
-    getModules(id).then(r => setModules(r.data.modules)).catch(() => {});
-  }, [id]);
+  const loadProject = () => {
+    setLoadingProject(true);
+    getProject(id)
+      .then(r => { setProject(r.data.project); setLoadError(''); })
+      .catch(err => setLoadError(apiErrorMessage(err, 'Project not found')))
+      .finally(() => setLoadingProject(false));
+    getModules(id)
+      .then(r => setModules(r.data.modules || []))
+      .catch(err => toast.error(apiErrorMessage(err, 'Could not load modules')));
+  };
+
+  useEffect(loadProject, [id]);
 
   const loadFeatures = async (moduleId) => {
     if (features[moduleId]) return;
-    const r = await getFeatures(moduleId);
-    setFeatures(prev => ({ ...prev, [moduleId]: r.data.features }));
+    try {
+      const r = await getFeatures(moduleId);
+      setFeatures(prev => ({ ...prev, [moduleId]: r.data.features || [] }));
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Could not load features'));
+    }
   };
 
   const handleExpandModule = (moduleId) => {
@@ -64,7 +88,7 @@ export default function ProjectDetail() {
       toast.success('Module created!');
       setShowModuleModal(false);
       setForm({ name: '', description: '' });
-    } catch { toast.error('Failed to create module'); }
+    } catch (err) { toast.error(apiErrorMessage(err, 'Failed to create module')); }
     setSaving(false);
   };
 
@@ -77,7 +101,7 @@ export default function ProjectDetail() {
       toast.success('Feature created!');
       setShowFeatureModal(null);
       setForm({ name: '', description: '' });
-    } catch { toast.error('Failed to create feature'); }
+    } catch (err) { toast.error(apiErrorMessage(err, 'Failed to create feature')); }
     setSaving(false);
   };
 
@@ -88,7 +112,7 @@ export default function ProjectDetail() {
       await deleteProject(id);
       toast.success('Project deleted');
       navigate('/projects');
-    } catch { toast.error('Failed to delete project'); }
+    } catch (err) { toast.error(apiErrorMessage(err, 'Failed to delete project')); }
     setDeleting(false);
     setConfirmProject(false);
   };
@@ -101,7 +125,7 @@ export default function ProjectDetail() {
       setModules(prev => prev.filter(m => m._id !== confirmModule._id));
       if (expandedModule === confirmModule._id) setExpandedModule(null);
       toast.success('Module and all contents deleted');
-    } catch { toast.error('Failed to delete module'); }
+    } catch (err) { toast.error(apiErrorMessage(err, 'Failed to delete module')); }
     setDeleting(false);
     setConfirmModule(null);
   };
@@ -116,12 +140,31 @@ export default function ProjectDetail() {
         [confirmFeature.moduleId]: (prev[confirmFeature.moduleId] || []).filter(f => f._id !== confirmFeature.feature._id)
       }));
       toast.success('Feature and all bugs deleted');
-    } catch { toast.error('Failed to delete feature'); }
+    } catch (err) { toast.error(apiErrorMessage(err, 'Failed to delete feature')); }
     setDeleting(false);
     setConfirmFeature(null);
   };
 
-  if (!project) return <div className="flex items-center justify-center h-64"><div className="w-6 h-6 border-2 border-notion-accent border-t-transparent rounded-full animate-spin" /></div>;
+  if (loadingProject && !project) return (
+    <div role="status" className="flex flex-col items-center justify-center h-64 gap-3">
+      <div aria-hidden="true" className="w-6 h-6 border-2 border-notion-accent border-t-transparent rounded-full animate-spin" />
+      <p className="text-sm text-notion-muted">Loading project...</p>
+    </div>
+  );
+  if (!project) return (
+    <div className="max-w-md mx-auto text-center py-20">
+      <h1 className="text-lg font-semibold text-notion-text mb-2">Project unavailable</h1>
+      <p role="alert" className="text-sm text-notion-muted mb-6">{loadError || 'Project not found'}</p>
+      <div className="flex gap-3 justify-center">
+        <button type="button" onClick={loadProject} className="btn-primary btn-sm">Retry</button>
+        <Link to="/projects" className="btn-secondary btn-sm">Back to projects</Link>
+      </div>
+    </div>
+  );
+
+  const canManage = canManageProject(user, project);
+  const canAdd = canContribute(user, project);
+  const memberCount = 1 + (project.members?.length || 0);
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -136,10 +179,10 @@ export default function ProjectDetail() {
           <h1 className="text-2xl font-bold text-notion-text">{project.name}</h1>
           <p className="text-notion-muted text-sm mt-1">{project.description || 'No description'}</p>
           <div className="flex items-center gap-2 mt-3">
-            {project.members?.map(m => (
-              <div key={m._id} title={m.name} className="w-7 h-7 rounded-full bg-notion-accent/30 flex items-center justify-center text-notion-accent text-xs font-bold">{m.name?.[0]}</div>
+            {[project.owner, ...(project.members || [])].filter(Boolean).map(m => (
+              <div key={m._id} title={m.name} aria-hidden="true" className="w-7 h-7 rounded-full bg-notion-accent/30 flex items-center justify-center text-notion-accent text-xs font-bold">{m.name?.[0]}</div>
             ))}
-            <span className="text-xs text-notion-muted">{project.members?.length || 0} member{project.members?.length !== 1 ? 's' : ''}</span>
+            <span className="text-xs text-notion-muted">{memberCount} member{memberCount !== 1 ? 's' : ''} (including owner)</span>
           </div>
         </div>
         <div className="flex gap-2 flex-wrap justify-end">
@@ -155,7 +198,9 @@ export default function ProjectDetail() {
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
             Report Bug
           </button>
-          <button onClick={() => setConfirmProject(true)} className="btn-sm px-3 py-1.5 rounded-lg text-xs text-red-400 border border-red-400/30 hover:bg-red-400/10 transition-all">
+          <button type="button" onClick={() => setConfirmProject(true)} disabled={!canManage}
+            title={canManage ? undefined : MANAGE_REASON}
+            className="btn-sm px-3 rounded-lg text-xs text-red-600 dark:text-red-400 border border-red-400/40 hover:bg-red-400/10 transition-all inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed">
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
             Delete Project
           </button>
@@ -166,7 +211,8 @@ export default function ProjectDetail() {
       <div className="card">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-sm font-semibold text-notion-text">Modules & Features</h2>
-          <button id="add-module-btn" onClick={() => setShowModuleModal(true)} className="btn-secondary btn-sm">
+          <button id="add-module-btn" type="button" onClick={() => setShowModuleModal(true)} disabled={!canAdd}
+            title={canAdd ? undefined : CONTRIBUTE_REASON} className="btn-secondary btn-sm">
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
             Add Module
           </button>
@@ -182,7 +228,9 @@ export default function ProjectDetail() {
             {modules.map(mod => (
               <div key={mod._id} className="border border-notion-border rounded-xl overflow-hidden">
                 <div className="w-full flex items-center gap-3 px-4 py-3 hover:bg-notion-hover transition-colors">
-                  <button onClick={() => handleExpandModule(mod._id)} className="flex items-center gap-3 flex-1 text-left">
+                  <button type="button" onClick={() => handleExpandModule(mod._id)} aria-expanded={expandedModule === mod._id}
+                    aria-label={`${expandedModule === mod._id ? 'Collapse' : 'Expand'} module ${mod.name}`}
+                    className="flex items-center gap-3 flex-1 text-left min-h-[40px]">
                     <svg className={`w-4 h-4 text-notion-muted transition-transform ${expandedModule === mod._id ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
                     <div className="w-6 h-6 rounded bg-notion-accent/20 flex items-center justify-center text-notion-accent text-xs font-bold">{mod.name[0]}</div>
                     <span className="text-sm font-medium text-notion-text">{mod.name}</span>
@@ -190,16 +238,21 @@ export default function ProjectDetail() {
                   </button>
                   <div className="flex items-center gap-1 ml-auto">
                     <button
+                      type="button"
                       onClick={() => navigate(`/bugs/new?project=${id}&module=${mod._id}`)}
+                      aria-label={`Add bug to module ${mod.name}`}
                       title="Add bug to this module"
-                      className="btn-ghost btn-sm text-notion-muted hover:text-notion-accent px-2"
+                      className="icon-btn hover:text-notion-accent"
                     >
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
                     </button>
                     <button
+                      type="button"
                       onClick={() => setConfirmModule(mod)}
-                      title="Delete module"
-                      className="btn-ghost btn-sm text-red-400/60 hover:text-red-400 px-2"
+                      disabled={!canManage}
+                      aria-label={`Delete module ${mod.name}`}
+                      title={canManage ? 'Delete module' : MANAGE_REASON}
+                      className="icon-btn text-red-500/70 hover:text-red-500 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                     </button>
@@ -214,18 +267,23 @@ export default function ProjectDetail() {
                           <div key={feat._id} className="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-notion-hover text-sm text-notion-muted group">
                             <svg className="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A2 2 0 013 12V7a4 4 0 014-4z" /></svg>
                             <span className="flex-1">{feat.name}</span>
-                            <div className="hidden group-hover:flex items-center gap-1">
+                            <div className="flex items-center gap-1">
                               <button
+                                type="button"
                                 onClick={() => navigate(`/bugs/new?project=${id}&module=${mod._id}&feature=${feat._id}`)}
+                                aria-label={`Add bug to feature ${feat.name}`}
                                 title="Add bug to this feature"
-                                className="p-1 rounded text-notion-muted hover:text-notion-accent transition-colors"
+                                className="icon-btn hover:text-notion-accent"
                               >
                                 <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
                               </button>
                               <button
+                                type="button"
                                 onClick={() => setConfirmFeature({ moduleId: mod._id, feature: feat })}
-                                title="Delete feature"
-                                className="p-1 rounded text-red-400/50 hover:text-red-400 transition-colors"
+                                disabled={!canManage}
+                                aria-label={`Delete feature ${feat.name}`}
+                                title={canManage ? 'Delete feature' : MANAGE_REASON}
+                                className="icon-btn text-red-500/70 hover:text-red-500 disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                               </button>
@@ -233,7 +291,10 @@ export default function ProjectDetail() {
                           </div>
                         ))}
                         <button
+                          type="button"
                           onClick={() => { setShowFeatureModal(mod._id); setForm({ name: '', description: '' }); }}
+                          disabled={!canAdd}
+                          title={canAdd ? undefined : CONTRIBUTE_REASON}
                           className="btn-ghost btn-sm w-full justify-start text-notion-muted"
                         >
                           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
@@ -252,8 +313,8 @@ export default function ProjectDetail() {
       {/* Module Modal */}
       <Modal open={showModuleModal} onClose={() => setShowModuleModal(false)} title="Add Module">
         <form onSubmit={handleCreateModule} className="space-y-4">
-          <div><label className="label">Module Name</label><input className="input" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Authentication" required /></div>
-          <div><label className="label">Description</label><input className="input" value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} placeholder="Optional" /></div>
+          <div><label htmlFor="module-name" className="label">Module Name</label><input id="module-name" data-autofocus className="input" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Authentication" required /></div>
+          <div><label htmlFor="module-description" className="label">Description</label><input id="module-description" className="input" value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} placeholder="Optional" /></div>
           <div className="flex gap-3 justify-end"><button type="button" onClick={() => setShowModuleModal(false)} className="btn-secondary">Cancel</button><button type="submit" disabled={saving} className="btn-primary">{saving ? 'Saving...' : 'Create'}</button></div>
         </form>
       </Modal>
@@ -261,8 +322,8 @@ export default function ProjectDetail() {
       {/* Feature Modal */}
       <Modal open={!!showFeatureModal} onClose={() => setShowFeatureModal(null)} title="Add Feature">
         <form onSubmit={handleCreateFeature} className="space-y-4">
-          <div><label className="label">Feature Name</label><input className="input" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Login Flow" required /></div>
-          <div><label className="label">Description</label><input className="input" value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} placeholder="Optional" /></div>
+          <div><label htmlFor="feature-name" className="label">Feature Name</label><input id="feature-name" data-autofocus className="input" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Login Flow" required /></div>
+          <div><label htmlFor="feature-description" className="label">Description</label><input id="feature-description" className="input" value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} placeholder="Optional" /></div>
           <div className="flex gap-3 justify-end"><button type="button" onClick={() => setShowFeatureModal(null)} className="btn-secondary">Cancel</button><button type="submit" disabled={saving} className="btn-primary">{saving ? 'Saving...' : 'Create'}</button></div>
         </form>
       </Modal>

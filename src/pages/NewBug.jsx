@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { createBug, getProjects, getModules, getFeatures, getProject } from "../api";
+import { apiErrorMessage } from "../api/axios";
+import { validateAttachments, MAX_ATTACHMENTS } from "../utils/helpers";
 import toast from "react-hot-toast";
 
 const PRIORITIES = ["Blocker", "High", "Medium", "Low"];
@@ -37,12 +39,16 @@ export default function NewBug() {
   const [modules, setModules] = useState([]);
   const [features, setFeatures] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [fileErrors, setFileErrors] = useState([]);
+  const [formError, setFormError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [ctxLabels, setCtxLabels] = useState({ project: "", module: "", feature: "" });
 
   // Load context labels
   useEffect(() => {
     if (ctxProject) {
-      getProject(ctxProject).then(r => setCtxLabels(p => ({ ...p, project: r.data.project.name }))).catch(() => {});
+      getProject(ctxProject).then(r => setCtxLabels(p => ({ ...p, project: r.data.project.name })))
+        .catch(err => setLoadError(apiErrorMessage(err, "Could not load the selected project")));
     }
   }, []);
 
@@ -51,8 +57,8 @@ export default function NewBug() {
     getModules(ctxProject).then(r => {
       const mod = r.data.modules.find(m => m._id === ctxModule);
       if (mod) setCtxLabels(p => ({ ...p, module: mod.name }));
-      if (!ctxModule) setModules(r.data.modules);
-    }).catch(() => {});
+      if (!ctxModule) setModules(r.data.modules || []);
+    }).catch(err => toast.error(apiErrorMessage(err, "Could not load modules")));
   }, [ctxProject]);
 
   useEffect(() => {
@@ -60,42 +66,54 @@ export default function NewBug() {
     getFeatures(ctxModule).then(r => {
       const feat = r.data.features.find(f => f._id === ctxFeature);
       if (feat) setCtxLabels(p => ({ ...p, feature: feat.name }));
-      if (!ctxFeature) setFeatures(r.data.features);
-    }).catch(() => {});
+      if (!ctxFeature) setFeatures(r.data.features || []);
+    }).catch(err => toast.error(apiErrorMessage(err, "Could not load features")));
   }, [ctxModule]);
 
   useEffect(() => {
     if (ctxProject) return;
-    getProjects().then(r => setProjects(r.data.projects)).catch(() => {});
+    getProjects().then(r => setProjects(r.data.projects || []))
+      .catch(err => setLoadError(apiErrorMessage(err, "Could not load projects")));
   }, []);
 
   useEffect(() => {
     if (ctxProject || !form.project) { setModules([]); setFeatures([]); return; }
-    getModules(form.project).then(r => setModules(r.data.modules)).catch(() => {});
+    getModules(form.project).then(r => setModules(r.data.modules || []))
+      .catch(err => toast.error(apiErrorMessage(err, "Could not load modules")));
     setForm(p => ({ ...p, module: "", feature: "" }));
   }, [form.project]);
 
   useEffect(() => {
     if (ctxModule || !form.module) { setFeatures([]); return; }
-    getFeatures(form.module).then(r => setFeatures(r.data.features)).catch(() => {});
+    getFeatures(form.module).then(r => setFeatures(r.data.features || []))
+      .catch(err => toast.error(apiErrorMessage(err, "Could not load features")));
     setForm(p => ({ ...p, feature: "" }));
   }, [form.module]);
 
   const set = (field) => (e) => setForm(p => ({ ...p, [field]: e.target.value }));
 
+  // Append (not replace) with count/size/type guardrails.
+  const handleFiles = (fileList) => {
+    const { accepted, errors } = validateAttachments(Array.from(fileList || []), files.length);
+    if (accepted.length) setFiles(prev => [...prev, ...accepted]);
+    setFileErrors(errors);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.project) return toast.error("Please select a project");
+    if (!form.title.trim()) { setFormError("Title is required"); return; }
+    if (!form.project) { setFormError("Please select a project"); return; }
+    setFormError("");
     setSaving(true);
     try {
       const fd = new FormData();
-      Object.entries(form).forEach(([k, v]) => { if (v) fd.append(k, v); });
+      Object.entries(form).forEach(([k, v]) => { if (v) fd.append(k, typeof v === "string" ? v.trim() : v); });
       files.forEach(f => fd.append("screenshots", f));
       const res = await createBug(fd);
       toast.success(`${res.data.bug.bugId} created!`);
       navigate(`/bugs/${res.data.bug._id}`);
     } catch (err) {
-      toast.error(err.response?.data?.message || "Failed to create bug");
+      setFormError(apiErrorMessage(err, "Failed to create bug"));
     } finally {
       setSaving(false);
     }
@@ -138,37 +156,40 @@ export default function NewBug() {
           </div>
         </div>
 
-        <form id="new-bug-form" onSubmit={handleSubmit}>
+        {(formError || loadError) && (
+          <p role="alert" className="error-banner mb-4">{formError || loadError}</p>
+        )}
+        <form id="new-bug-form" onSubmit={handleSubmit} noValidate>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             {/* LEFT — main bug info */}
             <div className="lg:col-span-2 space-y-4">
               <div className="card space-y-4">
                 {/* Title */}
                 <div>
-                  <label className="label">Title *</label>
+                  <label htmlFor="bug-title" className="label">Title *</label>
                   <input id="bug-title" className="input" value={form.title} onChange={set("title")} placeholder="Short description of the bug" required />
                 </div>
 
                 {/* Description */}
                 <div>
-                  <label className="label">Description</label>
-                  <textarea className="input resize-none" rows={3} value={form.description} onChange={set("description")} placeholder="Describe the bug in detail..." />
+                  <label htmlFor="bug-description" className="label">Description</label>
+                  <textarea id="bug-description" className="input resize-none" rows={3} value={form.description} onChange={set("description")} placeholder="Describe the bug in detail..." />
                 </div>
 
                 {/* Steps / Expected / Actual in a grid */}
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="label">Steps to Reproduce</label>
-                    <textarea className="input resize-none" rows={4} value={form.stepsToReproduce} onChange={set("stepsToReproduce")} placeholder={"1. Go to...\n2. Click on...\n3. See error"} />
+                    <label htmlFor="bug-steps" className="label">Steps to Reproduce</label>
+                    <textarea id="bug-steps" className="input resize-none" rows={4} value={form.stepsToReproduce} onChange={set("stepsToReproduce")} placeholder={"1. Go to...\n2. Click on...\n3. See error"} />
                   </div>
                   <div className="space-y-3">
                     <div>
-                      <label className="label">Expected Result</label>
-                      <textarea className="input resize-none" rows={1} value={form.expectedResult} onChange={set("expectedResult")} placeholder="What should happen?" />
+                      <label htmlFor="bug-expected" className="label">Expected Result</label>
+                      <textarea id="bug-expected" className="input resize-none" rows={1} value={form.expectedResult} onChange={set("expectedResult")} placeholder="What should happen?" />
                     </div>
                     <div>
-                      <label className="label">Actual Result</label>
-                      <textarea className="input resize-none" rows={1} value={form.actualResult} onChange={set("actualResult")} placeholder="What actually happens?" />
+                      <label htmlFor="bug-actual" className="label">Actual Result</label>
+                      <textarea id="bug-actual" className="input resize-none" rows={1} value={form.actualResult} onChange={set("actualResult")} placeholder="What actually happens?" />
                     </div>
                   </div>
                 </div>
@@ -178,10 +199,10 @@ export default function NewBug() {
               {locationCols > 0 && (
                 <div className="card space-y-3">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-notion-muted">Location</h3>
-                  <div className={`grid gap-3 grid-cols-${Math.min(locationCols, 3)}`}>
+                  <div className={`grid gap-3 ${locationCols >= 3 ? 'sm:grid-cols-3' : locationCols === 2 ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
                     {showProject && (
                       <div>
-                        <label className="label">Project *</label>
+                        <label htmlFor="bug-project" className="label">Project *</label>
                         <select id="bug-project" className="input" value={form.project} onChange={set("project")} required>
                           <option value="">Select project</option>
                           {projects.map(p => <option key={p._id} value={p._id}>{p.name}</option>)}
@@ -190,8 +211,8 @@ export default function NewBug() {
                     )}
                     {showModule && (
                       <div>
-                        <label className="label">Module</label>
-                        <select className="input" value={form.module} onChange={set("module")} disabled={!form.project && !ctxProject}>
+                        <label htmlFor="bug-module" className="label">Module</label>
+                        <select id="bug-module" className="input" value={form.module} onChange={set("module")} disabled={!form.project && !ctxProject}>
                           <option value="">Select module</option>
                           {modules.map(m => <option key={m._id} value={m._id}>{m.name}</option>)}
                         </select>
@@ -199,8 +220,8 @@ export default function NewBug() {
                     )}
                     {showFeature && (
                       <div>
-                        <label className="label">Feature</label>
-                        <select className="input" value={form.feature} onChange={set("feature")} disabled={!form.module && !ctxModule}>
+                        <label htmlFor="bug-feature" className="label">Feature</label>
+                        <select id="bug-feature" className="input" value={form.feature} onChange={set("feature")} disabled={!form.module && !ctxModule}>
                           <option value="">Select feature</option>
                           {features.map(f => <option key={f._id} value={f._id}>{f.name}</option>)}
                         </select>
@@ -214,11 +235,13 @@ export default function NewBug() {
               <div className="card">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-notion-muted">Screenshots</h3>
-                  <label className="flex items-center gap-1.5 text-xs text-notion-accent cursor-pointer hover:underline">
-                    <input type="file" multiple accept="image/*,application/pdf" className="hidden" onChange={e => setFiles(Array.from(e.target.files))} />
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
-                    {files.length ? `${files.length} file(s) selected — change` : "Upload files"}
+                  <label htmlFor="bug-attachments" className="flex items-center gap-1.5 text-xs text-notion-accent cursor-pointer hover:underline min-h-[36px]">
+                    <svg aria-hidden="true" className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+                    {files.length ? `Add more files (${files.length}/${MAX_ATTACHMENTS})` : "Upload files"}
                   </label>
+                  <input id="bug-attachments" type="file" multiple accept="image/*,application/pdf" className="sr-only"
+                    aria-describedby="bug-attachments-hint"
+                    onChange={e => { handleFiles(e.target.files); e.target.value = ""; }} />
                 </div>
                 {files.length > 0 && (
                   <div className="flex flex-wrap gap-2">
@@ -226,13 +249,18 @@ export default function NewBug() {
                       <div key={i} className="flex items-center gap-1.5 text-xs bg-notion-hover px-2.5 py-1.5 rounded-lg border border-notion-border">
                         <svg className="w-3 h-3 text-notion-accent" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14" /></svg>
                         <span className="text-notion-text max-w-[120px] truncate">{f.name}</span>
-                        <button type="button" onClick={() => setFiles(prev => prev.filter((_, j) => j !== i))} className="text-notion-muted hover:text-red-400 ml-1">×</button>
+                        <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles(prev => prev.filter((_, j) => j !== i))} className="text-notion-muted hover:text-red-500 ml-1 p-1">×</button>
                       </div>
                     ))}
                   </div>
                 )}
-                {files.length === 0 && (
-                  <p className="text-xs text-notion-muted text-center py-2">max 5 files, 10MB each</p>
+                <p id="bug-attachments-hint" className="text-xs text-notion-muted text-center py-2">
+                  Images or PDFs, max {MAX_ATTACHMENTS} files, 10MB each
+                </p>
+                {fileErrors.length > 0 && (
+                  <ul role="alert" className="space-y-1 mt-1">
+                    {fileErrors.map((msg, i) => <li key={i} className="field-error">{msg}</li>)}
+                  </ul>
                 )}
               </div>
             </div>
@@ -243,11 +271,11 @@ export default function NewBug() {
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-notion-muted">Classification</h3>
                 {/* Priority radio */}
                 <div>
-                  <label className="label">Priority</label>
+                  <p className="label" id="bug-priority-label">Priority</p>
                   <div className="space-y-1.5">
                     {PRIORITIES.map(p => (
                       <label key={p} className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border cursor-pointer transition-all ${form.priority === p ? "border-notion-accent bg-notion-accent/10" : "border-notion-border hover:border-notion-accent/40"}`}>
-                        <input type="radio" className="hidden" value={p} checked={form.priority === p} onChange={set("priority")} />
+                        <input type="radio" name="bug-priority" className="sr-only" value={p} checked={form.priority === p} onChange={set("priority")} />
                         <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: PRIORITY_COLORS[p] }} />
                         <span className="text-xs text-notion-text">{p}</span>
                       </label>
@@ -256,11 +284,11 @@ export default function NewBug() {
                 </div>
                 {/* Type */}
                 <div>
-                  <label className="label">Type</label>
+                  <p className="label" id="bug-type-label">Type</p>
                   <div className="space-y-1.5">
                     {TYPES.map(t => (
                       <label key={t} className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border cursor-pointer transition-all ${form.type === t ? "border-notion-accent bg-notion-accent/10" : "border-notion-border hover:border-notion-accent/40"}`}>
-                        <input type="radio" className="hidden" value={t} checked={form.type === t} onChange={set("type")} />
+                        <input type="radio" name="bug-type" className="sr-only" value={t} checked={form.type === t} onChange={set("type")} />
                         <span className="text-xs text-notion-text">{t}</span>
                       </label>
                     ))}
@@ -268,15 +296,15 @@ export default function NewBug() {
                 </div>
                 {/* Status */}
                 <div>
-                  <label className="label">Status</label>
-                  <select className="input" value={form.status} onChange={set("status")}>
+                  <label htmlFor="bug-status" className="label">Status</label>
+                  <select id="bug-status" className="input" value={form.status} onChange={set("status")}>
                     {STATUSES.map(s => <option key={s}>{s}</option>)}
                   </select>
                 </div>
                 {/* Tags */}
                 <div>
-                  <label className="label">Tags</label>
-                  <input className="input" placeholder="ui, critical, login" value={form.tags} onChange={set("tags")} />
+                  <label htmlFor="bug-tags" className="label">Tags</label>
+                  <input id="bug-tags" className="input" placeholder="ui, critical, login" value={form.tags} onChange={set("tags")} />
                 </div>
               </div>
             </div>

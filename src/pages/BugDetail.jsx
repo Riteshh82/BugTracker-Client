@@ -10,8 +10,12 @@ import {
   getBugActivity,
   getModules,
   getFeatures,
-  getUsers,
+  getProjectUsers,
+  getProject,
 } from "../api";
+import { apiErrorMessage } from "../api/axios";
+import ConfirmModal from "../components/ConfirmModal";
+import { canEditBug, canChangeBugStatus, EDIT_BUG_REASON, STATUS_REASON } from "../utils/permissions";
 import {
   priorityClass,
   statusClass,
@@ -19,6 +23,7 @@ import {
   timeAgo,
   initials,
   avatarColor,
+  safeScreenshotUrl,
 } from "../utils/helpers";
 import toast from "react-hot-toast";
 import { useAuth } from "../context/Authcontext.jsx";
@@ -28,12 +33,14 @@ const PRIORITIES = ["Blocker", "High", "Medium", "Low"];
 const TYPES = ["Bug", "Suggestion", "Improvement"];
 const PRIORITY_COLORS = { Blocker: "#ef4444", High: "#f97316", Medium: "#eab308", Low: "#22c55e" };
 
+const AVATAR_SIZES = { 5: 'w-5 h-5', 7: 'w-7 h-7' };
 const Avatar = ({ name, size = 7 }) => (
   <div
-    className={`w-${size} h-${size} rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0`}
+    aria-hidden="true"
+    className={`${AVATAR_SIZES[size] || AVATAR_SIZES[7]} rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0`}
     style={{ background: avatarColor(name || "") }}
   >
-    {initials(name)}
+    {initials(name || "")}
   </div>
 );
 
@@ -55,20 +62,32 @@ export default function BugDetail() {
   const [features, setFeatures] = useState([]);
   const [users, setUsers] = useState([]);
   const [editSaving, setEditSaving] = useState(false);
+  const [project, setProject] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [loadingBug, setLoadingBug] = useState(true);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const fetchAll = async () => {
+    setLoadingBug(true);
     try {
-      const [bugRes, commentRes, activityRes] = await Promise.all([
-        getBug(id),
-        getComments(id),
-        getBugActivity(id),
-      ]);
-      setBug(bugRes.data.bug);
-      setComments(commentRes.data.comments);
-      setActivity(activityRes.data.activity);
-    } catch {
-      toast.error("Bug not found");
-      navigate(-1);
+      const bugRes = await getBug(id);
+      const loaded = bugRes.data.bug;
+      setBug(loaded);
+      setLoadError("");
+      // Comments/activity/project failures should not hide the bug itself.
+      getComments(id).then(r => setComments(r.data.comments || []))
+        .catch(err => toast.error(apiErrorMessage(err, "Could not load comments")));
+      getBugActivity(id).then(r => setActivity(r.data.activity || []))
+        .catch(err => toast.error(apiErrorMessage(err, "Could not load activity")));
+      const projectId = loaded.project?._id || loaded.project;
+      if (projectId) {
+        getProject(projectId).then(r => setProject(r.data.project)).catch(() => setProject(null));
+      }
+    } catch (err) {
+      setLoadError(apiErrorMessage(err, "Bug not found"));
+    } finally {
+      setLoadingBug(false);
     }
   };
 
@@ -79,8 +98,8 @@ export default function BugDetail() {
       const res = await updateBug(id, { [field]: value });
       setBug(res.data.bug);
       toast.success("Updated!");
-    } catch {
-      toast.error("Update failed");
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Update failed"));
     }
   };
 
@@ -92,17 +111,24 @@ export default function BugDetail() {
       const res = await addComment(id, { content: comment });
       setComments((prev) => [...prev, res.data.comment]);
       setComment("");
-    } catch {
-      toast.error("Failed to post comment");
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Failed to post comment"));
     }
     setSaving(false);
   };
 
   const handleDelete = async () => {
-    if (!window.confirm("Move this bug to trash?")) return;
-    await deleteBug(id);
-    toast.success("Moved to trash");
-    navigate(-1);
+    setDeleting(true);
+    try {
+      await deleteBug(id);
+      toast.success("Moved to trash");
+      setConfirmDelete(false);
+      navigate(-1);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Could not move bug to trash"));
+    } finally {
+      setDeleting(false);
+    }
   };
 
   // Start editing — pre-fill form and load dropdown data
@@ -121,14 +147,24 @@ export default function BugDetail() {
       feature: bug.feature?._id || "",
       assignedTo: bug.assignedTo?._id || "",
     });
-    // Load contextual data
-    if (bug.project?._id) {
-      getModules(bug.project._id).then(r => setModules(r.data.modules)).catch(() => {});
+    // Load contextual data; assignees are scoped to this project's people.
+    const projectId = bug.project?._id || bug.project;
+    if (projectId) {
+      getModules(projectId).then(r => setModules(r.data.modules || []))
+        .catch(err => toast.error(apiErrorMessage(err, "Could not load modules")));
+      getProjectUsers(projectId).then(r => {
+        const scoped = r.data.users || [];
+        // Keep the current assignee selectable even if not returned.
+        if (bug.assignedTo?._id && !scoped.some(u => u._id === bug.assignedTo._id)) {
+          scoped.push(bug.assignedTo);
+        }
+        setUsers(scoped);
+      }).catch(err => toast.error(apiErrorMessage(err, "Could not load project members")));
     }
     if (bug.module?._id) {
-      getFeatures(bug.module._id).then(r => setFeatures(r.data.features)).catch(() => {});
+      getFeatures(bug.module._id).then(r => setFeatures(r.data.features || []))
+        .catch(err => toast.error(apiErrorMessage(err, "Could not load features")));
     }
-    getUsers().then(r => setUsers(r.data.users || [])).catch(() => {});
     setEditing(true);
   };
 
@@ -136,7 +172,8 @@ export default function BugDetail() {
     const moduleId = e.target.value;
     setEditForm(p => ({ ...p, module: moduleId, feature: "" }));
     if (!moduleId) { setFeatures([]); return; }
-    getFeatures(moduleId).then(r => setFeatures(r.data.features)).catch(() => setFeatures([]));
+    getFeatures(moduleId).then(r => setFeatures(r.data.features || []))
+      .catch(err => { setFeatures([]); toast.error(apiErrorMessage(err, "Could not load features")); });
   };
 
   const handleSaveEdit = async () => {
@@ -144,8 +181,8 @@ export default function BugDetail() {
     try {
       const payload = { ...editForm };
       payload.tags = editForm.tags ? editForm.tags.split(",").map(t => t.trim()).filter(Boolean) : [];
-      if (!payload.module) delete payload.module;
-      if (!payload.feature) delete payload.feature;
+      if (!payload.module) payload.module = null;
+      if (!payload.feature) payload.feature = null;
       if (!payload.assignedTo) payload.assignedTo = null;
       const res = await updateBug(id, payload);
       setBug(res.data.bug);
@@ -159,13 +196,28 @@ export default function BugDetail() {
 
   const setEdit = (field) => (e) => setEditForm(p => ({ ...p, [field]: e.target.value }));
 
-  if (!bug)
+  if (loadingBug && !bug)
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="w-6 h-6 border-2 border-notion-accent border-t-transparent rounded-full animate-spin" />
+      <div role="status" className="flex flex-col items-center justify-center h-64 gap-3">
+        <div aria-hidden="true" className="w-6 h-6 border-2 border-notion-accent border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm text-notion-muted">Loading bug...</p>
       </div>
     );
 
+  if (!bug)
+    return (
+      <div className="max-w-md mx-auto text-center py-20">
+        <h1 className="text-lg font-semibold text-notion-text mb-2">Bug unavailable</h1>
+        <p role="alert" className="text-sm text-notion-muted mb-6">{loadError || "Bug not found"}</p>
+        <div className="flex gap-3 justify-center">
+          <button type="button" onClick={fetchAll} className="btn-primary btn-sm">Retry</button>
+          <button type="button" onClick={() => navigate(-1)} className="btn-secondary btn-sm">Go back</button>
+        </div>
+      </div>
+    );
+
+  const canEdit = canEditBug(user, bug, project);
+  const canChangeStatus = canChangeBugStatus(user, bug, project);
   const isReporter = user?._id === bug.createdBy?._id;
 
   return (
@@ -186,8 +238,9 @@ export default function BugDetail() {
             </p>
           </div>
           <div className="flex gap-2 shrink-0">
-            {isReporter && !editing && (
-              <button onClick={startEdit} className="btn-secondary btn-sm">
+            {!editing && (
+              <button type="button" onClick={startEdit} disabled={!canEdit}
+                title={canEdit ? undefined : EDIT_BUG_REASON} className="btn-secondary btn-sm">
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                 </svg>
@@ -206,7 +259,8 @@ export default function BugDetail() {
               </>
             )}
             {!editing && (
-              <button onClick={handleDelete} className="btn-danger btn-sm">
+              <button type="button" onClick={() => setConfirmDelete(true)} disabled={!canEdit}
+                title={canEdit ? undefined : EDIT_BUG_REASON} className="btn-danger btn-sm">
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                 </svg>
@@ -228,30 +282,30 @@ export default function BugDetail() {
                     <span className="text-xs font-semibold text-notion-accent">Editing</span>
                   </div>
                   <div>
-                    <label className="label">Title *</label>
-                    <input className="input" value={editForm.title} onChange={setEdit("title")} required />
+                    <label htmlFor="edit-title" className="label">Title *</label>
+                    <input id="edit-title" className="input" value={editForm.title} onChange={setEdit("title")} required />
                   </div>
                   <div>
-                    <label className="label">Description</label>
-                    <textarea className="input resize-none" rows={3} value={editForm.description} onChange={setEdit("description")} placeholder="Describe the bug..." />
+                    <label htmlFor="edit-description" className="label">Description</label>
+                    <textarea id="edit-description" className="input resize-none" rows={3} value={editForm.description} onChange={setEdit("description")} placeholder="Describe the bug..." />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="label">Steps to Reproduce</label>
-                      <textarea className="input resize-none" rows={4} value={editForm.stepsToReproduce} onChange={setEdit("stepsToReproduce")} placeholder={"1. Go to...\n2. Click...\n3. See error"} />
+                      <label htmlFor="edit-steps" className="label">Steps to Reproduce</label>
+                      <textarea id="edit-steps" className="input resize-none" rows={4} value={editForm.stepsToReproduce} onChange={setEdit("stepsToReproduce")} placeholder={"1. Go to...\n2. Click...\n3. See error"} />
                     </div>
                     <div className="space-y-3">
                       <div>
-                        <label className="label">Expected Result</label>
-                        <textarea className="input resize-none" rows={1} value={editForm.expectedResult} onChange={setEdit("expectedResult")} />
+                        <label htmlFor="edit-expected" className="label">Expected Result</label>
+                        <textarea id="edit-expected" className="input resize-none" rows={1} value={editForm.expectedResult} onChange={setEdit("expectedResult")} />
                       </div>
                       <div>
-                        <label className="label">Actual Result</label>
-                        <textarea className="input resize-none" rows={1} value={editForm.actualResult} onChange={setEdit("actualResult")} />
+                        <label htmlFor="edit-actual" className="label">Actual Result</label>
+                        <textarea id="edit-actual" className="input resize-none" rows={1} value={editForm.actualResult} onChange={setEdit("actualResult")} />
                       </div>
                       <div>
-                        <label className="label">Tags (comma-separated)</label>
-                        <input className="input" value={editForm.tags} onChange={setEdit("tags")} placeholder="ui, critical, auth" />
+                        <label htmlFor="edit-tags" className="label">Tags (comma-separated)</label>
+                        <input id="edit-tags" className="input" value={editForm.tags} onChange={setEdit("tags")} placeholder="ui, critical, auth" />
                       </div>
                     </div>
                   </div>
@@ -296,11 +350,32 @@ export default function BugDetail() {
               <div className="card">
                 <h2 className="text-sm font-semibold text-notion-text mb-3">Screenshots</h2>
                 <div className="flex flex-wrap gap-3">
-                  {bug.screenshots.map((s, i) => (
-                    <a key={i} href={s.url} target="_blank" rel="noreferrer">
-                      <img src={s.url} alt={s.filename} className="w-32 h-24 object-cover rounded-lg border border-notion-border hover:border-notion-accent transition-colors" />
-                    </a>
-                  ))}
+                  {bug.screenshots.map((s, i) => {
+                    const safeUrl = safeScreenshotUrl(s.url);
+                    if (!safeUrl) {
+                      return (
+                        <span key={i} className="w-32 h-24 flex items-center justify-center text-center text-[10px] text-notion-muted border border-dashed border-notion-border rounded-lg px-2">
+                          Attachment {i + 1} unavailable (untrusted URL)
+                        </span>
+                      );
+                    }
+                    const isPdf = /\.pdf(\?|$)/i.test(s.filename || safeUrl);
+                    return (
+                      <a key={i} href={safeUrl} target="_blank" rel="noopener noreferrer"
+                        aria-label={`Open attachment ${i + 1} for ${bug.title} in a new tab`}>
+                        {isPdf ? (
+                          <span className="w-32 h-24 flex flex-col items-center justify-center gap-1 text-xs text-notion-muted border border-notion-border rounded-lg hover:border-notion-accent transition-colors">
+                            <span aria-hidden="true" className="font-bold text-red-500">PDF</span>
+                            <span className="max-w-[7rem] truncate">{s.filename || `Attachment ${i + 1}`}</span>
+                          </span>
+                        ) : (
+                          <img src={safeUrl} loading="lazy" width={128} height={96}
+                            alt={`Screenshot ${i + 1} attached to bug ${bug.bugId || ""}: ${bug.title}`}
+                            className="w-32 h-24 object-cover rounded-lg border border-notion-border hover:border-notion-accent transition-colors" />
+                        )}
+                      </a>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -310,7 +385,7 @@ export default function BugDetail() {
               <div className="card">
                 <div className="flex gap-4 border-b border-notion-border mb-4 -mx-5 px-5">
                   {["comments", "activity", "history"].map((t) => (
-                    <button key={t} onClick={() => setTab(t)}
+                    <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)}
                       className={`pb-3 text-xs font-medium capitalize transition-colors border-b-2 -mb-px ${tab === t ? "text-notion-accent border-notion-accent" : "text-notion-muted border-transparent hover:text-notion-text"}`}>
                       {t} {t === "comments" ? `(${comments.length})` : t === "activity" ? `(${activity.length})` : ""}
                     </button>
@@ -336,7 +411,8 @@ export default function BugDetail() {
                     <form onSubmit={handleAddComment} className="flex gap-3 pt-2 border-t border-notion-border">
                       <Avatar name={user?.name} />
                       <div className="flex-1 flex gap-2">
-                        <input value={comment} onChange={e => setComment(e.target.value)} placeholder="Add a comment..." className="input flex-1" />
+                        <label htmlFor="bug-comment" className="sr-only">Add a comment</label>
+                        <input id="bug-comment" value={comment} onChange={e => setComment(e.target.value)} placeholder="Add a comment..." className="input flex-1" />
                         <button type="submit" disabled={saving || !comment.trim()} className="btn-primary btn-sm">Post</button>
                       </div>
                     </form>
@@ -351,7 +427,7 @@ export default function BugDetail() {
                         <div className="w-1.5 h-1.5 rounded-full bg-notion-accent shrink-0" />
                         <Avatar name={a.performedBy?.name} size={5} />
                         <span className="text-notion-text">{a.performedBy?.name}</span>
-                        <span className="text-notion-muted">{a.action.replace("_", " ")}</span>
+                        <span className="text-notion-muted">{a.action?.replaceAll("_", " ")}</span>
                         {a.metadata?.fields && <span className="text-notion-muted">({a.metadata.fields})</span>}
                         <span className="ml-auto text-notion-muted">{timeAgo(a.createdAt)}</span>
                       </div>
@@ -396,7 +472,7 @@ export default function BugDetail() {
                     <div className="space-y-1.5">
                       {PRIORITIES.map(p => (
                         <label key={p} className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border cursor-pointer transition-all ${editForm.priority === p ? "border-notion-accent bg-notion-accent/10" : "border-notion-border hover:border-notion-accent/40"}`}>
-                          <input type="radio" className="hidden" value={p} checked={editForm.priority === p} onChange={setEdit("priority")} />
+                          <input type="radio" name="edit-priority" className="sr-only" value={p} checked={editForm.priority === p} onChange={setEdit("priority")} />
                           <span className="w-2 h-2 rounded-full" style={{ background: PRIORITY_COLORS[p] }} />
                           <span className="text-xs text-notion-text">{p}</span>
                         </label>
@@ -404,28 +480,28 @@ export default function BugDetail() {
                     </div>
                   </div>
                   <div>
-                    <label className="label">Type</label>
-                    <select className="input" value={editForm.type} onChange={setEdit("type")}>
+                    <label htmlFor="edit-type" className="label">Type</label>
+                    <select id="edit-type" className="input" value={editForm.type} onChange={setEdit("type")}>
                       {TYPES.map(t => <option key={t}>{t}</option>)}
                     </select>
                   </div>
                   <div>
-                    <label className="label">Status</label>
-                    <select className="input" value={editForm.status} onChange={setEdit("status")}>
+                    <label htmlFor="edit-status" className="label">Status</label>
+                    <select id="edit-status" className="input" value={editForm.status} onChange={setEdit("status")}>
                       {STATUSES.map(s => <option key={s}>{s}</option>)}
                     </select>
                   </div>
                   <div>
-                    <label className="label">Assigned To</label>
-                    <select className="input" value={editForm.assignedTo} onChange={setEdit("assignedTo")}>
+                    <label htmlFor="edit-assigned" className="label">Assigned To</label>
+                    <select id="edit-assigned" className="input" value={editForm.assignedTo} onChange={setEdit("assignedTo")}>
                       <option value="">Unassigned</option>
                       {users.map(u => <option key={u._id} value={u._id}>{u.name}</option>)}
                     </select>
                   </div>
                   {modules.length > 0 && (
                     <div>
-                      <label className="label">Module</label>
-                      <select className="input" value={editForm.module} onChange={handleModuleChange}>
+                      <label htmlFor="edit-module" className="label">Module</label>
+                      <select id="edit-module" className="input" value={editForm.module} onChange={handleModuleChange}>
                         <option value="">None</option>
                         {modules.map(m => <option key={m._id} value={m._id}>{m.name}</option>)}
                       </select>
@@ -433,8 +509,8 @@ export default function BugDetail() {
                   )}
                   {features.length > 0 && (
                     <div>
-                      <label className="label">Feature</label>
-                      <select className="input" value={editForm.feature} onChange={setEdit("feature")}>
+                      <label htmlFor="edit-feature" className="label">Feature</label>
+                      <select id="edit-feature" className="input" value={editForm.feature} onChange={setEdit("feature")}>
                         <option value="">None</option>
                         {features.map(f => <option key={f._id} value={f._id}>{f.name}</option>)}
                       </select>
@@ -445,15 +521,21 @@ export default function BugDetail() {
                 /* View mode sidebar */
                 <>
                   <div>
-                    <label className="label">Status</label>
-                    <select className="input" value={bug.status} onChange={e => handleUpdate("status", e.target.value)}>
-                      {STATUSES.map(s => <option key={s}>{s}</option>)}
+                    <label htmlFor="bug-status" className="label">Status</label>
+                    <select id="bug-status" className="input" value={bug.status} disabled={!canChangeStatus}
+                      title={canChangeStatus ? undefined : STATUS_REASON}
+                      aria-describedby={!canChangeStatus ? "bug-status-reason" : undefined}
+                      onChange={e => handleUpdate("status", e.target.value)}>
+                      {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                     </select>
+                    {!canChangeStatus && <p id="bug-status-reason" className="field-hint">{STATUS_REASON}.</p>}
                   </div>
                   <div>
-                    <label className="label">Priority</label>
-                    <select className="input" value={bug.priority} onChange={e => handleUpdate("priority", e.target.value)}>
-                      {PRIORITIES.map(p => <option key={p}>{p}</option>)}
+                    <label htmlFor="bug-priority" className="label">Priority</label>
+                    <select id="bug-priority" className="input" value={bug.priority} disabled={!canChangeStatus}
+                      title={canChangeStatus ? undefined : STATUS_REASON}
+                      onChange={e => handleUpdate("priority", e.target.value)}>
+                      {PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
                   </div>
                   <div>
@@ -492,6 +574,15 @@ export default function BugDetail() {
           </div>
         </div>
       </motion.div>
+      <ConfirmModal
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        onConfirm={handleDelete}
+        loading={deleting}
+        title="Move bug to trash?"
+        message={`"${bug.title}" will be moved to trash. It can be restored from the Trash page.`}
+        confirmLabel="Move to Trash"
+      />
     </div>
   );
 }
