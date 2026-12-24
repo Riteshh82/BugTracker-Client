@@ -13,10 +13,21 @@ export const statusClass = (s) => ({
   'Open': 'badge-open',
   'Assigned': 'badge-assigned',
   'In Progress': 'badge-in-progress',
+  'Fixed': 'badge-fixed',
+  'Ready for Retest': 'badge-retest',
+  'Verified': 'badge-verified',
   'Resolved': 'badge-resolved',
   'Closed': 'badge-closed',
   'Reopened': 'badge-reopened',
 }[s] || 'badge-open');
+
+// Severity badge CSS class
+export const severityClass = (s) => ({
+  Critical: 'badge-sev-critical',
+  Major: 'badge-sev-major',
+  Minor: 'badge-sev-minor',
+  Trivial: 'badge-sev-trivial',
+}[s] || 'badge-sev-trivial');
 
 // Type badge
 export const typeClass = (t) => ({
@@ -52,7 +63,7 @@ export const initials = (name = '') =>
 
 // Avatar color from name
 export const avatarColor = (name = '') => {
-  const colors = ['#7c3aed','#2563eb','#059669','#d97706','#dc2626','#7c3aed','#0891b2'];
+  const colors = ['#3f3f46','#52525b','#404040','#57534e','#44403c','#334155','#3f3f46'];
   let hash = 0;
   for (let c of name) hash = c.charCodeAt(0) + ((hash << 5) - hash);
   return colors[Math.abs(hash) % colors.length];
@@ -101,3 +112,18 @@ export const validateAttachments = (incoming, existingCount = 0) => {
   }
   return { accepted, errors };
 };
+
+// Derive an internal destination from whatever shape a notification has.
+// Only same-app absolute paths are trusted.
+export function notificationTarget(n) {
+  if (!n) return null;
+  const raw = n.link || n.url || n.path;
+  if (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  const bugId = n.bug?._id || n.relatedBug?._id || (typeof n.bug === 'string' ? n.bug : null) ||
+    (n.entityType === 'Bug' ? n.entityId : null);
+  if (bugId) return `/bugs/${bugId}`;
+  const projectId = n.project?._id || (typeof n.project === 'string' ? n.project : null) ||
+    (n.entityType === 'Project' ? n.entityId : null);
+  if (projectId) return `/projects/${projectId}`;
+  return null;
+}

@@ -15,8 +15,23 @@ export const getProject = (id) => api.get(`/projects/${id}`);
 export const createProject = (data) => api.post("/projects", data);
 export const updateProject = (id, data) => api.put(`/projects/${id}`, data);
 export const deleteProject = (id) => api.delete(`/projects/${id}`);
-export const addMember = (id, userId) => api.post(`/projects/${id}/members`, { userId });
+// Phase 1 RBAC: members carry a project role (owner/admin/qa/developer/viewer).
+export const getProjectMembers = (id) => api.get(`/projects/${id}/members`);
+// Accepts addMember(id, userId, role?), addMember(id, { userId, role }) or
+// addMember(id, { email, role }) — the server resolves an exact email.
+export const addMember = (id, userIdOrPayload, role) => {
+  const payload =
+    userIdOrPayload && typeof userIdOrPayload === 'object'
+      ? { ...userIdOrPayload }
+      : { userId: userIdOrPayload };
+  if (role && !payload.role) payload.role = role;
+  return api.post(`/projects/${id}/members`, payload);
+};
+export const updateMemberRole = (id, userId, role) =>
+  api.patch(`/projects/${id}/members/${userId}`, { role });
 export const removeMember = (id, userId) => api.delete(`/projects/${id}/members/${userId}`);
+export const getProjectAudit = (id, params = {}) =>
+  api.get(`/projects/${id}/audit`, { params });
 
 export const getModules = (projectId) =>
   api.get(`/projects/${projectId}/modules`);
@@ -45,6 +60,11 @@ export const updateBug = (id, data) => api.put(`/bugs/${id}`, data);
 export const deleteBug = (id) => api.delete(`/bugs/${id}`);
 export const restoreBug = (id) => api.put(`/bugs/${id}/restore`);
 export const getBugActivity = (id) => api.get(`/bugs/${id}/activity`);
+// Bulk update: { ids, updates } -> { success, updated, failed: [{ id, message }] }
+export const bulkUpdateBugs = (ids, updates) => api.patch('/bugs/bulk', { ids, updates });
+// CSV export honouring the same filters as GET /bugs; returns a Blob.
+export const exportBugsCsv = (params = {}) =>
+  api.get('/bugs/export', { params, responseType: 'blob' });
 
 export const getComments = (bugId) => api.get(`/bugs/${bugId}/comments`);
 export const addComment = (bugId, data) =>

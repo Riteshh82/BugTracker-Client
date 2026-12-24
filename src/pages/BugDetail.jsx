@@ -10,39 +10,36 @@ import {
   getBugActivity,
   getModules,
   getFeatures,
-  getProjectUsers,
   getProject,
 } from "../api";
 import { apiErrorMessage } from "../api/axios";
 import ConfirmModal from "../components/ConfirmModal";
-import { canEditBug, canChangeBugStatus, EDIT_BUG_REASON, STATUS_REASON } from "../utils/permissions";
 import {
-  priorityClass,
-  statusClass,
-  typeClass,
-  timeAgo,
-  initials,
-  avatarColor,
-  safeScreenshotUrl,
-} from "../utils/helpers";
+  canEditBug,
+  canChangeBugStatus,
+  canDeleteBug,
+  idOf,
+  isWatcher,
+  projectRole,
+  DELETE_BUG_REASON,
+  EDIT_BUG_REASON,
+  STATUS_REASON,
+} from "../utils/permissions";
+import { timeAgo, safeScreenshotUrl } from "../utils/helpers";
+import {
+  PRIORITIES,
+  SEVERITIES,
+  BUG_TYPES as TYPES,
+  PRIORITY_COLORS,
+  formatDueDate,
+  statusOptions,
+  toDateInputValue,
+} from "../utils/constants";
+import { Avatar, Chip, DueBadge, PriorityChip, RoleChip, SeverityChip, StatusChip, TypeChip } from "../components/ui";
+import { BugMetaFields, WatchersPicker } from "../components/BugMetaFields";
+import { loadProjectMembers } from "../utils/members";
 import toast from "react-hot-toast";
 import { useAuth } from "../context/Authcontext.jsx";
-
-const STATUSES = ["Open", "Assigned", "In Progress", "Resolved", "Closed", "Reopened"];
-const PRIORITIES = ["Blocker", "High", "Medium", "Low"];
-const TYPES = ["Bug", "Suggestion", "Improvement"];
-const PRIORITY_COLORS = { Blocker: "#ef4444", High: "#f97316", Medium: "#eab308", Low: "#22c55e" };
-
-const AVATAR_SIZES = { 5: 'w-5 h-5', 7: 'w-7 h-7' };
-const Avatar = ({ name, size = 7 }) => (
-  <div
-    aria-hidden="true"
-    className={`${AVATAR_SIZES[size] || AVATAR_SIZES[7]} rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0`}
-    style={{ background: avatarColor(name || "") }}
-  >
-    {initials(name || "")}
-  </div>
-);
 
 export default function BugDetail() {
   const { id } = useParams();
@@ -60,13 +57,14 @@ export default function BugDetail() {
   const [editForm, setEditForm] = useState({});
   const [modules, setModules] = useState([]);
   const [features, setFeatures] = useState([]);
-  const [users, setUsers] = useState([]);
+  const [members, setMembers] = useState([]);
   const [editSaving, setEditSaving] = useState(false);
   const [project, setProject] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [loadingBug, setLoadingBug] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [watchBusy, setWatchBusy] = useState(false);
 
   const fetchAll = async () => {
     setLoadingBug(true);
@@ -82,7 +80,15 @@ export default function BugDetail() {
         .catch(err => toast.error(apiErrorMessage(err, "Could not load activity")));
       const projectId = loaded.project?._id || loaded.project;
       if (projectId) {
-        getProject(projectId).then(r => setProject(r.data.project)).catch(() => setProject(null));
+        getProject(projectId).then(r => {
+          setProject(r.data.project);
+          loadProjectMembers(projectId, r.data.project).then(result => {
+            setMembers(result.members);
+            if (result.myRole || result.permissions) {
+              setProject(prev => ({ ...prev, myRole: result.myRole || prev?.myRole, permissions: result.permissions || prev?.permissions }));
+            }
+          }).catch(() => setMembers([]));
+        }).catch(() => setProject(null));
       }
     } catch (err) {
       setLoadError(apiErrorMessage(err, "Bug not found"));
@@ -131,6 +137,23 @@ export default function BugDetail() {
     }
   };
 
+  const watching = isWatcher(user, bug);
+  const handleToggleWatch = async () => {
+    if (!bug || !user) return;
+    const current = (bug.watchers || []).map(w => idOf(w)).filter(Boolean);
+    const next = watching ? current.filter(id => id !== user._id) : [...current, user._id];
+    setWatchBusy(true);
+    try {
+      const res = await updateBug(id, { watchers: next });
+      setBug(res.data.bug);
+      toast.success(watching ? "Stopped watching this bug" : "Watching this bug");
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Could not update watchers"));
+    } finally {
+      setWatchBusy(false);
+    }
+  };
+
   // Start editing — pre-fill form and load dropdown data
   const startEdit = async () => {
     setEditForm({
@@ -146,20 +169,21 @@ export default function BugDetail() {
       module: bug.module?._id || "",
       feature: bug.feature?._id || "",
       assignedTo: bug.assignedTo?._id || "",
+      severity: bug.severity || "Major",
+      environment: bug.environment || "",
+      buildVersion: bug.buildVersion || "",
+      dueDate: toDateInputValue(bug.dueDate),
+      watchers: (bug.watchers || []).map(w => idOf(w)).filter(Boolean),
     });
     // Load contextual data; assignees are scoped to this project's people.
     const projectId = bug.project?._id || bug.project;
     if (projectId) {
       getModules(projectId).then(r => setModules(r.data.modules || []))
         .catch(err => toast.error(apiErrorMessage(err, "Could not load modules")));
-      getProjectUsers(projectId).then(r => {
-        const scoped = r.data.users || [];
-        // Keep the current assignee selectable even if not returned.
-        if (bug.assignedTo?._id && !scoped.some(u => u._id === bug.assignedTo._id)) {
-          scoped.push(bug.assignedTo);
-        }
-        setUsers(scoped);
-      }).catch(err => toast.error(apiErrorMessage(err, "Could not load project members")));
+      if (members.length === 0) {
+        loadProjectMembers(projectId, project).then(result => setMembers(result.members))
+          .catch(err => toast.error(apiErrorMessage(err, "Could not load project members")));
+      }
     }
     if (bug.module?._id) {
       getFeatures(bug.module._id).then(r => setFeatures(r.data.features || []))
@@ -184,6 +208,8 @@ export default function BugDetail() {
       if (!payload.module) payload.module = null;
       if (!payload.feature) payload.feature = null;
       if (!payload.assignedTo) payload.assignedTo = null;
+      if (!payload.dueDate) payload.dueDate = null;
+      if (!payload.environment) payload.environment = null;
       const res = await updateBug(id, payload);
       setBug(res.data.bug);
       setEditing(false);
@@ -218,6 +244,12 @@ export default function BugDetail() {
 
   const canEdit = canEditBug(user, bug, project);
   const canChangeStatus = canChangeBugStatus(user, bug, project);
+  const canDelete = canDeleteBug(user, bug, project);
+  const myRole = projectRole(user, project);
+  const watcherUsers = (bug.watchers || []).map(w => {
+    if (w && typeof w === "object" && w.name) return w;
+    return members.find(m => m.user._id === idOf(w))?.user || { _id: idOf(w), name: "Watcher" };
+  });
   const isReporter = user?._id === bug.createdBy?._id;
 
   return (
@@ -228,16 +260,28 @@ export default function BugDetail() {
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-2">
               <span className="text-xs font-mono text-notion-muted bg-notion-hover px-2 py-0.5 rounded">{bug.bugId}</span>
-              <span className={typeClass(bug.type)}>{bug.type}</span>
-              <span className={priorityClass(bug.priority)}>{bug.priority}</span>
-              <span className={statusClass(bug.status)}>{bug.status}</span>
+              <TypeChip type={bug.type} />
+              <PriorityChip priority={bug.priority} />
+              <SeverityChip severity={bug.severity} />
+              <StatusChip status={bug.status} />
+              {bug.environment && <Chip>{bug.environment}</Chip>}
+              {bug.buildVersion && <Chip>Build {bug.buildVersion}</Chip>}
+              {myRole && <RoleChip role={myRole} />}
             </div>
-            <h1 className="text-xl font-bold text-notion-text">{bug.title}</h1>
+            <h1 className="text-lg font-semibold tracking-tight text-notion-text">{bug.title}</h1>
             <p className="text-xs text-notion-muted mt-1">
               Reported by <span className="text-notion-text">{bug.createdBy?.name}</span> · {timeAgo(bug.createdAt)}
             </p>
           </div>
-          <div className="flex gap-2 shrink-0">
+          <div className="flex gap-2 shrink-0 flex-wrap justify-end">
+            {!editing && (
+              <button type="button" onClick={handleToggleWatch} disabled={!canEdit || watchBusy}
+                aria-pressed={watching}
+                title={canEdit ? undefined : EDIT_BUG_REASON} className="btn-secondary btn-sm">
+                {watchBusy ? "Updating…" : watching ? "Watching" : "Watch"}
+                {watcherUsers.length > 0 ? ` (${watcherUsers.length})` : ""}
+              </button>
+            )}
             {!editing && (
               <button type="button" onClick={startEdit} disabled={!canEdit}
                 title={canEdit ? undefined : EDIT_BUG_REASON} className="btn-secondary btn-sm">
@@ -259,8 +303,8 @@ export default function BugDetail() {
               </>
             )}
             {!editing && (
-              <button type="button" onClick={() => setConfirmDelete(true)} disabled={!canEdit}
-                title={canEdit ? undefined : EDIT_BUG_REASON} className="btn-danger btn-sm">
+              <button type="button" onClick={() => setConfirmDelete(true)} disabled={!canDelete}
+                title={canDelete ? undefined : DELETE_BUG_REASON} className="btn-danger btn-sm">
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                 </svg>
@@ -397,7 +441,7 @@ export default function BugDetail() {
                     {comments.length === 0 && <p className="text-xs text-notion-muted text-center py-4">No comments yet</p>}
                     {comments.map((c) => (
                       <div key={c._id} className="flex gap-3">
-                        <Avatar name={c.author?.name} />
+                        <Avatar user={c.author} size={28} />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 mb-1">
                             <span className="text-xs font-semibold text-notion-text">{c.author?.name}</span>
@@ -408,12 +452,17 @@ export default function BugDetail() {
                         </div>
                       </div>
                     ))}
+                    {!canEdit && (
+                      <p className="text-xs text-notion-muted pt-2 border-t border-notion-border">
+                        Viewers can read comments but cannot post.
+                      </p>
+                    )}
                     <form onSubmit={handleAddComment} className="flex gap-3 pt-2 border-t border-notion-border">
-                      <Avatar name={user?.name} />
+                      <Avatar user={user} size={28} />
                       <div className="flex-1 flex gap-2">
                         <label htmlFor="bug-comment" className="sr-only">Add a comment</label>
-                        <input id="bug-comment" value={comment} onChange={e => setComment(e.target.value)} placeholder="Add a comment..." className="input flex-1" />
-                        <button type="submit" disabled={saving || !comment.trim()} className="btn-primary btn-sm">Post</button>
+                        <input id="bug-comment" value={comment} onChange={e => setComment(e.target.value)} placeholder="Add a comment..." className="input flex-1" disabled={!canEdit} />
+                        <button type="submit" disabled={saving || !comment.trim() || !canEdit} className="btn-primary btn-sm">Post</button>
                       </div>
                     </form>
                   </div>
@@ -425,7 +474,7 @@ export default function BugDetail() {
                     {activity.map((a) => (
                       <div key={a._id} className="flex items-center gap-3 text-xs">
                         <div className="w-1.5 h-1.5 rounded-full bg-notion-accent shrink-0" />
-                        <Avatar name={a.performedBy?.name} size={5} />
+                        <Avatar user={a.performedBy} size={20} />
                         <span className="text-notion-text">{a.performedBy?.name}</span>
                         <span className="text-notion-muted">{a.action?.replaceAll("_", " ")}</span>
                         {a.metadata?.fields && <span className="text-notion-muted">({a.metadata.fields})</span>}
@@ -488,14 +537,14 @@ export default function BugDetail() {
                   <div>
                     <label htmlFor="edit-status" className="label">Status</label>
                     <select id="edit-status" className="input" value={editForm.status} onChange={setEdit("status")}>
-                      {STATUSES.map(s => <option key={s}>{s}</option>)}
+                      {statusOptions(bug.status, myRole).map(s => <option key={s} value={s}>{s}</option>)}
                     </select>
                   </div>
                   <div>
                     <label htmlFor="edit-assigned" className="label">Assigned To</label>
                     <select id="edit-assigned" className="input" value={editForm.assignedTo} onChange={setEdit("assignedTo")}>
                       <option value="">Unassigned</option>
-                      {users.map(u => <option key={u._id} value={u._id}>{u.name}</option>)}
+                      {members.map(({ user: member }) => <option key={member._id} value={member._id}>{member.name}</option>)}
                     </select>
                   </div>
                   {modules.length > 0 && (
@@ -516,6 +565,12 @@ export default function BugDetail() {
                       </select>
                     </div>
                   )}
+                  <BugMetaFields form={editForm} set={setEdit} idPrefix="edit" />
+                  <WatchersPicker
+                    watchers={editForm.watchers || []}
+                    onChange={watchers => setEditForm(p => ({ ...p, watchers }))}
+                    members={members}
+                  />
                 </>
               ) : (
                 /* View mode sidebar */
@@ -526,7 +581,7 @@ export default function BugDetail() {
                       title={canChangeStatus ? undefined : STATUS_REASON}
                       aria-describedby={!canChangeStatus ? "bug-status-reason" : undefined}
                       onChange={e => handleUpdate("status", e.target.value)}>
-                      {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+                      {statusOptions(bug.status, myRole).map(s => <option key={s} value={s}>{s}</option>)}
                     </select>
                     {!canChangeStatus && <p id="bug-status-reason" className="field-hint">{STATUS_REASON}.</p>}
                   </div>
@@ -539,8 +594,58 @@ export default function BugDetail() {
                     </select>
                   </div>
                   <div>
-                    <label className="label">Assigned To</label>
-                    <p className="text-sm text-notion-text">{bug.assignedTo?.name || <span className="text-notion-muted italic">Unassigned</span>}</p>
+                    <label htmlFor="bug-severity" className="label">Severity</label>
+                    <select id="bug-severity" className="input" value={bug.severity || "Major"} disabled={!canChangeStatus}
+                      title={canChangeStatus ? undefined : STATUS_REASON}
+                      onChange={e => handleUpdate("severity", e.target.value)}>
+                      {SEVERITIES.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="bug-assigned" className="label">Assigned To</label>
+                    <select id="bug-assigned" className="input" value={bug.assignedTo?._id || ""} disabled={!canChangeStatus || members.length === 0}
+                      title={canChangeStatus ? undefined : STATUS_REASON}
+                      onChange={e => handleUpdate("assignedTo", e.target.value || null)}>
+                      <option value="">Unassigned</option>
+                      {members.map(({ user: member }) => (
+                        <option key={member._id} value={member._id}>{member.name}</option>
+                      ))}
+                      {bug.assignedTo?._id && !members.some(m => m.user._id === bug.assignedTo._id) && (
+                        <option value={bug.assignedTo._id}>{bug.assignedTo.name}</option>
+                      )}
+                    </select>
+                  </div>
+                  <div>
+                    <span className="label">Due date</span>
+                    {bug.dueDate ? (
+                      <p className="flex items-center gap-2 text-sm text-notion-text">
+                        {formatDueDate(bug.dueDate)} <DueBadge bug={bug} showDate={false} />
+                      </p>
+                    ) : (
+                      <p className="text-sm text-notion-muted italic">No due date</p>
+                    )}
+                  </div>
+                  {(bug.environment || bug.buildVersion) && (
+                    <div>
+                      <span className="label">Environment / Build</span>
+                      <p className="text-sm text-notion-text">
+                        {[bug.environment, bug.buildVersion && `Build ${bug.buildVersion}`].filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                  )}
+                  <div>
+                    <span className="label">Watchers</span>
+                    {watcherUsers.length > 0 ? (
+                      <ul className="space-y-1">
+                        {watcherUsers.map(w => (
+                          <li key={w._id} className="flex items-center gap-1.5 text-xs text-notion-muted">
+                            <Avatar user={w} size={18} /> {w.name}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm text-notion-muted italic">No watchers</p>
+                    )}
                   </div>
                   <div>
                     <label className="label">Project</label>

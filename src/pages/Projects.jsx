@@ -1,11 +1,13 @@
 import { useState, useEffect, useId } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { getProjects, createProject, deleteProject, addMember, removeMember, searchUserByEmail } from '../api';
+import { getProjects, createProject, deleteProject, addMember, removeMember, searchUserByEmail, updateMemberRole } from '../api';
 import { apiErrorMessage } from '../api/axios';
 import { useAuth, normalizeEmail } from '../context/Authcontext';
-import { timeAgo, initials, avatarColor } from '../utils/helpers';
-import { canManageProject, isProjectOwner, MANAGE_REASON } from '../utils/permissions';
+import { timeAgo } from '../utils/helpers';
+import { Avatar, RoleChip } from '../components/ui';
+import { ASSIGNABLE_ROLES, ROLE_LABELS } from '../utils/constants';
+import { canDeleteProject, canManageMembers, normalizeMembers, MANAGE_REASON } from '../utils/permissions';
 import useModalA11y from '../hooks/useModalA11y';
 import toast from 'react-hot-toast';
 
@@ -39,15 +41,6 @@ const Modal = ({ open, onClose, title, children }) => {
   );
 };
 
-const GRADIENTS = [
-  'from-violet-600 to-indigo-500',
-  'from-blue-600 to-cyan-500',
-  'from-emerald-600 to-teal-500',
-  'from-rose-600 to-pink-500',
-  'from-amber-600 to-orange-500',
-  'from-fuchsia-600 to-purple-500',
-];
-
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function Projects() {
@@ -70,6 +63,7 @@ export default function Projects() {
   const [searchError, setSearchError] = useState('');
   const [searched, setSearched] = useState(false);
   const [inviting, setInviting] = useState(false);
+  const [inviteRole, setInviteRole] = useState('developer');
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -138,16 +132,15 @@ export default function Projects() {
 
   const handleInvite = async (userId) => {
     if (!inviteProject) return;
-    if (inviteProject.members?.some(m => m._id === userId)) return toast.error('User is already a member');
+    if (normalizeMembers(inviteProject).some(m => m.user._id === userId)) return toast.error('User is already a member');
     setInviting(true);
     try {
-      const r = await addMember(inviteProject._id, userId);
-      const updated = r.data.project;
-      setProjects(prev => prev.map(p => p._id === updated._id ? { ...p, ...updated } : p));
-      setInviteProject(prev => ({ ...prev, members: updated.members }));
+      await addMember(inviteProject._id, { userId, role: inviteRole });
       setSearchResults([]);
       setUserSearch('');
-      toast.success('Member added!');
+      toast.success(`Member added as ${ROLE_LABELS[inviteRole]}`);
+      await fetchProjects();
+      setInviteProject(null);
     } catch (err) {
       toast.error(apiErrorMessage(err, 'Failed to add member'));
     } finally {
@@ -155,14 +148,25 @@ export default function Projects() {
     }
   };
 
+  const handleMemberRole = async (member, role) => {
+    if (!inviteProject) return;
+    try {
+      await updateMemberRole(inviteProject._id, member.user._id, role);
+      toast.success(`${member.user.name} is now ${ROLE_LABELS[role]}`);
+      await fetchProjects();
+      setInviteProject(null);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Failed to change role'));
+    }
+  };
+
   const handleRemoveMember = async (userId) => {
     if (!inviteProject) return;
     try {
-      const r = await removeMember(inviteProject._id, userId);
-      const updated = r.data.project;
-      setProjects(prev => prev.map(p => p._id === updated._id ? { ...p, ...updated } : p));
-      setInviteProject(prev => ({ ...prev, members: updated.members }));
+      await removeMember(inviteProject._id, userId);
       toast.success('Member removed');
+      await fetchProjects();
+      setInviteProject(null);
     } catch (err) {
       toast.error(apiErrorMessage(err, 'Failed to remove member'));
     }
@@ -189,18 +193,18 @@ export default function Projects() {
         p.description?.toLowerCase().includes(searchQuery))
     : projects;
 
+  const inviteMembers = inviteProject ? normalizeMembers(inviteProject) : [];
   const inviteCandidates = searchResults.filter(u =>
-    u._id !== user?._id && !inviteProject?.members?.some(m => m._id === u._id) &&
-    inviteProject?.owner?._id !== u._id
+    u._id !== user?._id && !inviteMembers.some(m => m.user._id === u._id)
   );
-  const canManageInvite = inviteProject ? canManageProject(user, inviteProject) : false;
+  const canManageInvite = inviteProject ? canManageMembers(user, inviteProject) : false;
 
   return (
     <div className="max-w-6xl mx-auto px-2">
-      <div className="flex items-end justify-between mb-8 flex-wrap gap-3">
+      <div className="flex items-end justify-between mb-4 flex-wrap gap-3">
         <div>
           <p className="text-xs text-notion-muted uppercase tracking-widest mb-1 font-medium">Workspace</p>
-          <h1 className="text-2xl font-bold text-notion-text">Projects</h1>
+          <h1 className="text-lg font-semibold tracking-tight text-notion-text">Projects</h1>
         </div>
         <button id="create-project-btn" type="button" onClick={() => setShowCreate(true)} className="btn-primary btn-sm">
           <svg aria-hidden="true" className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -256,12 +260,11 @@ export default function Projects() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: Math.min(i, 10) * 0.05 }}
-              className="group relative bg-notion-surface border border-notion-border rounded-2xl overflow-hidden hover:border-notion-accent/40 hover:shadow-xl hover:shadow-notion-accent/5 transition-all duration-300"
+              className="group relative bg-notion-surface border border-notion-border rounded-lg overflow-hidden hover:border-notion-muted/60 transition-colors duration-150"
             >
-              <div aria-hidden="true" className={`h-1 w-full bg-gradient-to-r ${GRADIENTS[i % GRADIENTS.length]}`} />
-              <div className="p-5">
+              <div className="p-4">
                 <div className="flex items-start justify-between mb-3">
-                  <div aria-hidden="true" className={`w-9 h-9 rounded-xl bg-gradient-to-br ${GRADIENTS[i % GRADIENTS.length]} flex items-center justify-center text-white font-bold text-base shrink-0 shadow-md`}>
+                  <div aria-hidden="true" className="w-8 h-8 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 flex items-center justify-center font-semibold text-sm shrink-0">
                     {project.name?.[0]?.toUpperCase()}
                   </div>
                   <div className="flex items-center gap-1">
@@ -276,7 +279,7 @@ export default function Projects() {
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
                       </svg>
                     </button>
-                    {canManageProject(user, project) && (
+                    {canDeleteProject(user, project) && (
                       <button
                         type="button"
                         aria-label={`Delete project ${project.name}`}
@@ -303,28 +306,22 @@ export default function Projects() {
 
                 <div className="flex items-center justify-between mt-4 pt-4 border-t border-notion-border">
                   <div className="flex items-center gap-2">
-                    <div className="flex -space-x-2" aria-hidden="true">
-                      {[project.owner, ...(project.members || [])].filter(Boolean).slice(0, 4).map((m, j) => (
-                        <div key={m?._id || j} title={m?.name}
-                          style={{ background: avatarColor(m?.name || '') }}
-                          className="w-6 h-6 rounded-full border-2 border-notion-surface flex items-center justify-center text-white text-[9px] font-bold">
-                          {initials(m?.name || '?')}
-                        </div>
+                    <div className="flex -space-x-1.5" aria-hidden="true">
+                      {normalizeMembers(project).slice(0, 4).map(m => (
+                        <Avatar key={m.user._id} user={m.user} size={22} className="ring-2 ring-notion-surface" />
                       ))}
-                      {(project.members?.length || 0) > 3 && (
-                        <div className="w-6 h-6 rounded-full border-2 border-notion-surface bg-notion-border flex items-center justify-center text-notion-muted text-[9px]">
-                          +{project.members.length - 3}
-                        </div>
+                      {normalizeMembers(project).length > 4 && (
+                        <span className="w-[22px] h-[22px] rounded-full ring-2 ring-notion-surface bg-notion-hover flex items-center justify-center text-notion-muted text-[9px]">
+                          +{normalizeMembers(project).length - 4}
+                        </span>
                       )}
                     </div>
-                    <span className="text-[10px] text-notion-muted">
-                      {1 + (project.members?.length || 0)} member{(1 + (project.members?.length || 0)) !== 1 ? 's' : ''}
+                    <span className="text-[11px] text-notion-muted">
+                      {normalizeMembers(project).length} member{normalizeMembers(project).length !== 1 ? 's' : ''}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
-                    {isProjectOwner(user, project) && (
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-notion-accent/10 text-notion-accent">owner</span>
-                    )}
+                    {project.myRole && <RoleChip role={project.myRole} />}
                     <span className="text-[10px] text-notion-muted">{timeAgo(project.createdAt)}</span>
                   </div>
                 </div>
@@ -392,36 +389,39 @@ export default function Projects() {
         <div className="p-6 space-y-5">
           <div>
             <p className="label mb-2">Current Members</p>
-            <div className="space-y-2">
-              {inviteProject?.owner && (
-                <div className="flex items-center gap-3 px-3 py-2 rounded-xl bg-notion-hover/50">
-                  <div aria-hidden="true" className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
-                    style={{ background: avatarColor(inviteProject.owner.name || '') }}>
-                    {initials(inviteProject.owner.name || '')}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-medium text-notion-text truncate">{inviteProject.owner.name}</p>
-                    <p className="text-[10px] text-notion-muted truncate">{inviteProject.owner.email}</p>
-                  </div>
-                  <span className="text-[10px] font-semibold text-notion-accent bg-notion-accent/10 px-2 py-0.5 rounded-md">owner</span>
-                </div>
+            <div className="space-y-1.5">
+              {inviteMembers.length === 0 && (
+                <p className="text-xs text-notion-muted text-center py-3 italic">No members yet</p>
               )}
-              {inviteProject?.members?.length === 0 && (
-                <p className="text-xs text-notion-muted text-center py-3 italic">No other members yet</p>
-              )}
-              {(inviteProject?.members || []).map(m => (
-                <div key={m._id} className="flex items-center gap-3 px-3 py-2 rounded-xl bg-notion-hover/50">
-                  <div aria-hidden="true" className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
-                    style={{ background: avatarColor(m.name || '') }}>
-                    {initials(m.name || '')}
-                  </div>
+              {inviteMembers.map(member => (
+                <div key={member.user._id} className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-notion-hover/50">
+                  <Avatar user={member.user} size={28} />
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-medium text-notion-text truncate">{m.name}</p>
-                    <p className="text-[10px] text-notion-muted truncate">{m.email} · {m.role}</p>
+                    <p className="text-xs font-medium text-notion-text truncate">{member.user.name}</p>
+                    <p className="text-[11px] text-notion-muted truncate">{member.user.email}</p>
                   </div>
-                  {canManageInvite && (
-                    <button type="button" onClick={() => handleRemoveMember(m._id)}
-                      aria-label={`Remove ${m.name} from project`} title="Remove member" className="icon-btn hover:text-red-500">
+                  {member.isOwner || !canManageInvite ? (
+                    <RoleChip role={member.role || (member.isOwner ? 'owner' : 'developer')} />
+                  ) : (
+                    <>
+                      <label htmlFor={`invite-role-${member.user._id}`} className="sr-only">
+                        Role for {member.user.name}
+                      </label>
+                      <select
+                        id={`invite-role-${member.user._id}`}
+                        className="input input-sm w-28"
+                        value={member.role || 'developer'}
+                        onChange={e => handleMemberRole(member, e.target.value)}
+                      >
+                        {ASSIGNABLE_ROLES.map(role => (
+                          <option key={role} value={role}>{ROLE_LABELS[role]}</option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+                  {canManageInvite && !member.isOwner && (
+                    <button type="button" onClick={() => handleRemoveMember(member.user._id)}
+                      aria-label={`Remove ${member.user.name} from project`} title="Remove member" className="icon-btn hover:text-red-600">
                       <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7a4 4 0 11-8 0 4 4 0 018 0zM9 14a6 6 0 00-6 6v1h12v-1a6 6 0 00-6-6zM21 12h-6" />
                       </svg>
@@ -450,8 +450,17 @@ export default function Projects() {
                     aria-describedby="invite-email-hint"
                   />
                 </div>
+                <div className="flex items-center gap-2 mb-2">
+                  <label htmlFor="invite-role" className="text-xs text-notion-muted">Role for new member</label>
+                  <select id="invite-role" className="input input-sm w-32" value={inviteRole}
+                    onChange={e => setInviteRole(e.target.value)}>
+                    {ASSIGNABLE_ROLES.map(role => (
+                      <option key={role} value={role}>{ROLE_LABELS[role]}</option>
+                    ))}
+                  </select>
+                </div>
                 <p id="invite-email-hint" className="field-hint mb-3">
-                  For privacy, people can only be found by their full email address.
+                  For privacy, people can only be found by their full email address. Manage roles and the audit log any time in Settings.
                 </p>
                 <div className="space-y-1.5" role="status" aria-live="polite">
                   {searching ? (
@@ -463,11 +472,8 @@ export default function Projects() {
                       No available user found with that exact email (they may already be a member).
                     </p>
                   ) : inviteCandidates.map(u => (
-                    <div key={u._id} className="flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-notion-hover transition-colors">
-                      <div aria-hidden="true" className="w-7 h-7 rounded-full flex items-center justify-center text-white text-[10px] font-bold shrink-0"
-                        style={{ background: avatarColor(u.name || '') }}>
-                        {initials(u.name || '')}
-                      </div>
+                    <div key={u._id} className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-notion-hover transition-colors">
+                      <Avatar user={u} size={26} />
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-medium text-notion-text truncate">{u.name}</p>
                         <p className="text-[10px] text-notion-muted truncate">{u.email}</p>

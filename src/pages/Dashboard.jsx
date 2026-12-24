@@ -10,9 +10,9 @@ import toast from "react-hot-toast";
 import { useAuth } from "../context/Authcontext.jsx";
 import { useFilters } from "../context/FilterContext";
 
-const PRIORITY_COLORS = { Blocker: "#ef4444", High: "#f97316", Medium: "#eab308", Low: "#22c55e" };
-const STATUS_COLORS = { Open: "#3b82f6", Assigned: "#8b5cf6", "In Progress": "#f59e0b", Resolved: "#10b981", Closed: "#6b7280", Reopened: "#ef4444" };
-const TYPE_COLORS = ["#7c3aed", "#06b6d4", "#10b981"];
+import { PRIORITY_COLORS, STATUS_COLORS } from "../utils/constants";
+import { Avatar } from "../components/ui";
+const TYPE_COLORS = ["#3f3f46", "#2563eb", "#059669"];
 
 const StatCard = ({ label, value, icon, color, sub }) => (
   <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="stat-card">
@@ -20,7 +20,7 @@ const StatCard = ({ label, value, icon, color, sub }) => (
       <p className="text-xs text-notion-muted font-medium uppercase tracking-wide">{label}</p>
       <span className="text-lg">{icon}</span>
     </div>
-    <p className={`text-3xl font-bold ${color || "text-notion-text"}`}>{value ?? "—"}</p>
+    <p className={`text-2xl font-semibold tracking-tight ${color || "text-notion-text"}`}>{value ?? "—"}</p>
     {sub && <p className="text-xs text-notion-muted">{sub}</p>}
   </motion.div>
 );
@@ -98,32 +98,32 @@ export default function Dashboard() {
   const { stats, byPriority, byStatus, byType, bugsOverTime, topReporters } = data || {};
   const pieByPriority = (byPriority || []).map(d => ({ name: d._id, value: d.count }));
   const pieByType = (byType || []).map(d => ({ name: d._id, value: d.count }));
-  const barByStatus = (byStatus || []).map(d => ({ name: d._id, count: d.count, fill: STATUS_COLORS[d._id] || "#7c3aed" }));
+  const barByStatus = (byStatus || []).map(d => ({ name: d._id, count: d.count, fill: STATUS_COLORS[d._id] || "#52525b" }));
   const lineData = (bugsOverTime || []).map(d => ({ date: d._id?.slice(5), count: d.count }));
 
   return (
-    <div className="max-w-7xl mx-auto space-y-8">
+    <div className="max-w-7xl mx-auto space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-notion-text">
+          <h1 className="text-lg font-semibold tracking-tight text-notion-text">
             Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"},{" "}
-            <span className="text-gradient">{user?.name?.split(" ")[0]}</span> 👋
+            {user?.name?.split(" ")[0]}
           </h1>
-          <p className="text-notion-muted text-sm mt-1">Here's your bug tracking overview</p>
+          <p className="text-notion-muted text-xs mt-0.5">Release-readiness overview across your projects</p>
         </div>
 
         {/* Context filters: Project → Module → Feature */}
         <div className="flex items-center gap-2 flex-wrap">
           <label htmlFor="dashboard-project" className="sr-only">Filter by project</label>
-          <select id="dashboard-project" className="input w-44" value={filters.project} onChange={e => setFilter('project', e.target.value)}>
+          <select id="dashboard-project" className="input input-sm w-44" value={filters.project} onChange={e => setFilter('project', e.target.value)}>
             <option value="">All Projects</option>
             {projects.map(p => <option key={p._id} value={p._id}>{p.name}</option>)}
           </select>
           {modules.length > 0 && (
             <>
             <label htmlFor="dashboard-module" className="sr-only">Filter by module</label>
-            <select id="dashboard-module" className="input w-40" value={filters.module} onChange={e => setFilter('module', e.target.value)}>
+            <select id="dashboard-module" className="input input-sm w-40" value={filters.module} onChange={e => setFilter('module', e.target.value)}>
               <option value="">All Modules</option>
               {modules.map(m => <option key={m._id} value={m._id}>{m.name}</option>)}
             </select>
@@ -132,7 +132,7 @@ export default function Dashboard() {
           {features.length > 0 && (
             <>
             <label htmlFor="dashboard-feature" className="sr-only">Filter by feature</label>
-            <select id="dashboard-feature" className="input w-40" value={filters.feature} onChange={e => setFilter('feature', e.target.value)}>
+            <select id="dashboard-feature" className="input input-sm w-40" value={filters.feature} onChange={e => setFilter('feature', e.target.value)}>
               <option value="">All Features</option>
               {features.map(f => <option key={f._id} value={f._id}>{f.name}</option>)}
             </select>
@@ -172,21 +172,21 @@ export default function Dashboard() {
           label="Open"
           value={stats?.openBugs}
           icon=""
-          color="text-red-400"
+          color="text-red-600 dark:text-red-400"
           sub="Needs attention"
         />
         <StatCard
           label="Resolved"
           value={stats?.resolvedBugs}
           icon=""
-          color="text-emerald-400"
+          color="text-emerald-600 dark:text-emerald-400"
           sub="Closed this period"
         />
         <StatCard
           label="Reopened"
           value={stats?.reopenedBugs}
           icon=""
-          color="text-orange-400"
+          color="text-orange-600 dark:text-orange-400"
           sub="Watch these"
         />
       </div>
@@ -195,13 +195,13 @@ export default function Dashboard() {
           label="Assigned"
           value={stats?.assignedBugs}
           icon=""
-          color="text-violet-400"
+          color="text-violet-600 dark:text-violet-400"
         />
         <StatCard
           label="Unassigned"
           value={stats?.unassignedBugs}
           icon=""
-          color="text-yellow-400"
+          color="text-yellow-700 dark:text-yellow-400"
         />
       </div>
 
@@ -212,7 +212,7 @@ export default function Dashboard() {
           <ResponsiveContainer width="100%" height={200}>
             <PieChart>
               <Pie data={pieByPriority} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={50} outerRadius={80} paddingAngle={3}>
-                {pieByPriority.map(entry => <Cell key={entry.name} fill={PRIORITY_COLORS[entry.name] || "#7c3aed"} />)}
+                {pieByPriority.map(entry => <Cell key={entry.name} fill={PRIORITY_COLORS[entry.name] || "#52525b"} />)}
               </Pie>
               <Tooltip content={<CustomTooltip />} />
               <Legend formatter={v => <span className="text-xs text-notion-muted">{v}</span>} />
@@ -239,7 +239,7 @@ export default function Dashboard() {
             <BarChart data={barByStatus} barSize={20}>
               <XAxis dataKey="name" tick={{ fill: "#888", fontSize: 10 }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fill: "#888", fontSize: 10 }} axisLine={false} tickLine={false} />
-              <Tooltip content={<CustomTooltip />} cursor={{ fill: "rgba(124,58,237,0.06)" }} />
+              <Tooltip content={<CustomTooltip />} cursor={{ fill: "rgba(82,82,91,0.08)" }} />
               <Bar dataKey="count" radius={[4, 4, 0, 0]}>
                 {barByStatus.map((entry, i) => <Cell key={i} fill={entry.fill} />)}
               </Bar>
@@ -256,8 +256,8 @@ export default function Dashboard() {
             <LineChart data={lineData}>
               <XAxis dataKey="date" tick={{ fill: "#888", fontSize: 10 }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fill: "#888", fontSize: 10 }} axisLine={false} tickLine={false} />
-              <Tooltip content={<CustomTooltip />} cursor={{ stroke: "#7c3aed", strokeWidth: 1, strokeDasharray: "4 4" }} />
-              <Line type="monotone" dataKey="count" stroke="#7c3aed" strokeWidth={2} dot={{ fill: "#7c3aed", r: 3 }} activeDot={{ r: 5 }} name="Bugs" />
+              <Tooltip content={<CustomTooltip />} cursor={{ stroke: "#52525b", strokeWidth: 1, strokeDasharray: "4 4" }} />
+              <Line type="monotone" dataKey="count" stroke="#2563eb" strokeWidth={2} dot={{ fill: "#2563eb", r: 3 }} activeDot={{ r: 5 }} name="Bugs" />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -271,9 +271,9 @@ export default function Dashboard() {
               {(topReporters || []).map((r, i) => (
                 <div key={r._id} className="flex items-center gap-3">
                   <span className="text-xs text-notion-muted w-4">{i + 1}</span>
-                  <div className="w-7 h-7 rounded-full bg-notion-accent/30 flex items-center justify-center text-notion-accent text-xs font-bold">{r.name?.[0]}</div>
+                  <Avatar name={r.name} size={24} />
                   <span className="text-xs text-notion-text flex-1 truncate">{r.name}</span>
-                  <span className="text-xs font-semibold text-notion-accent">{r.count}</span>
+                  <span className="text-xs font-semibold text-notion-text">{r.count}</span>
                 </div>
               ))}
             </div>

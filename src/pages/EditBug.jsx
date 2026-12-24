@@ -1,16 +1,14 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { getBug, updateBug, getModules, getFeatures, getProjectUsers, getProject } from "../api";
+import { getBug, updateBug, getModules, getFeatures, getProject } from "../api";
 import { apiErrorMessage } from "../api/axios";
-import { canEditBug } from "../utils/permissions";
+import { canEditBug, idOf, projectRole } from "../utils/permissions";
+import { PRIORITIES, BUG_TYPES as TYPES, PRIORITY_COLORS, statusOptions, toDateInputValue } from "../utils/constants";
+import { BugMetaFields, WatchersPicker } from "../components/BugMetaFields";
+import { loadProjectMembers } from "../utils/members";
 import toast from "react-hot-toast";
 import { useAuth } from "../context/Authcontext.jsx";
-
-const PRIORITIES = ["Blocker", "High", "Medium", "Low"];
-const TYPES = ["Bug", "Suggestion", "Improvement"];
-const STATUSES = ["Open", "Assigned", "In Progress", "Resolved", "Closed", "Reopened"];
-const PRIORITY_COLORS = { Blocker: "#ef4444", High: "#f97316", Medium: "#eab308", Low: "#22c55e" };
 
 export default function EditBug() {
   const { id } = useParams();
@@ -19,7 +17,7 @@ export default function EditBug() {
   const [form, setForm] = useState(null);
   const [modules, setModules] = useState([]);
   const [features, setFeatures] = useState([]);
-  const [users, setUsers] = useState([]);
+  const [members, setMembers] = useState([]);
   const [saving, setSaving] = useState(false);
   const [originalBug, setOriginalBug] = useState(null);
   const [project, setProject] = useState(null);
@@ -42,18 +40,30 @@ export default function EditBug() {
         module: bug.module?._id || "",
         feature: bug.feature?._id || "",
         assignedTo: bug.assignedTo?._id || "",
+        severity: bug.severity || "Major",
+        environment: bug.environment || "",
+        buildVersion: bug.buildVersion || "",
+        dueDate: toDateInputValue(bug.dueDate),
+        watchers: (bug.watchers || []).map(w => idOf(w)).filter(Boolean),
       });
       const projectId = bug.project?._id || bug.project;
       if (projectId) {
         getModules(projectId).then(mr => setModules(mr.data.modules || []))
           .catch(err => toast.error(apiErrorMessage(err, "Could not load modules")));
-        getProject(projectId).then(r => setProject(r.data.project)).catch(() => setProject(null));
-        // Assignees are scoped to this project's owner + members.
-        getProjectUsers(projectId).then(r => {
-          const scoped = r.data.users || [];
-          if (bug.assignedTo?._id && !scoped.some(u => u._id === bug.assignedTo._id)) scoped.push(bug.assignedTo);
-          setUsers(scoped);
-        }).catch(err => toast.error(apiErrorMessage(err, "Could not load project members")));
+        getProject(projectId).then(r => {
+          setProject(r.data.project);
+          // Assignees/watchers are scoped to this project's members + roles.
+          loadProjectMembers(projectId, r.data.project).then(result => {
+            const scoped = [...result.members];
+            if (bug.assignedTo?._id && !scoped.some(m => m.user._id === bug.assignedTo._id)) {
+              scoped.push({ user: bug.assignedTo, role: null, isOwner: false });
+            }
+            setMembers(scoped);
+            if (result.myRole || result.permissions) {
+              setProject(prev => ({ ...prev, myRole: result.myRole || prev?.myRole, permissions: result.permissions || prev?.permissions }));
+            }
+          }).catch(err => toast.error(apiErrorMessage(err, "Could not load project members")));
+        }).catch(() => setProject(null));
       }
       if (bug.module?._id) {
         getFeatures(bug.module._id).then(fr => setFeatures(fr.data.features || []))
@@ -83,6 +93,8 @@ export default function EditBug() {
       if (!payload.module) payload.module = null;
       if (!payload.feature) payload.feature = null;
       if (!payload.assignedTo) payload.assignedTo = null;
+      if (!payload.dueDate) payload.dueDate = null;
+      if (!payload.environment) payload.environment = null;
       await updateBug(id, payload);
       toast.success("Bug updated!");
       navigate(`/bugs/${id}`);
@@ -108,12 +120,12 @@ export default function EditBug() {
     </div>
   );
 
-  // Reporter, project owner, or Admin can edit (server enforces this too).
+  // Any non-viewer project role can edit (server enforces this too).
   if (originalBug && project && !canEditBug(user, originalBug, project)) {
     return (
       <div className="max-w-lg mx-auto text-center py-20">
-        <h1 className="text-lg font-semibold text-notion-text mb-2">Access Denied</h1>
-        <p className="text-notion-muted text-sm mb-6">Only the reporter, project owner or an Admin can edit this bug.</p>
+        <h1 className="text-lg font-semibold text-notion-text mb-2">Read-only access</h1>
+        <p className="text-notion-muted text-sm mb-6">Viewers cannot edit bugs. Ask a project admin for a working role.</p>
         <button type="button" onClick={() => navigate(`/bugs/${id}`)} className="btn-secondary">View Bug</button>
       </div>
     );
@@ -130,7 +142,7 @@ export default function EditBug() {
               <span>·</span>
               <span className="font-mono">{originalBug?.bugId}</span>
             </div>
-            <h1 className="text-xl font-bold text-notion-text">Edit Bug</h1>
+            <h1 className="text-lg font-semibold tracking-tight text-notion-text">Edit Bug</h1>
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={() => navigate(-1)} className="btn-secondary btn-sm">Discard</button>
@@ -210,8 +222,9 @@ export default function EditBug() {
                 <div>
                   <label htmlFor="editbug-status" className="label">Status</label>
                   <select id="editbug-status" className="input" value={form.status} onChange={set("status")}>
-                    {STATUSES.map(s => <option key={s}>{s}</option>)}
+                    {statusOptions(originalBug?.status || form.status, projectRole(user, project)).map(s => <option key={s} value={s}>{s}</option>)}
                   </select>
+                  <p className="field-hint">Only workflow moves from {originalBug?.status} are offered.</p>
                 </div>
               </div>
 
@@ -222,7 +235,7 @@ export default function EditBug() {
                   <label htmlFor="editbug-assigned" className="label">Assigned To</label>
                   <select id="editbug-assigned" className="input" value={form.assignedTo} onChange={set("assignedTo")}>
                     <option value="">Unassigned</option>
-                    {users.map(u => <option key={u._id} value={u._id}>{u.name}</option>)}
+                    {members.map(({ user: member }) => <option key={member._id} value={member._id}>{member.name}</option>)}
                   </select>
                 </div>
                 {modules.length > 0 && (
@@ -246,8 +259,18 @@ export default function EditBug() {
                 {/* Read-only project */}
                 <div>
                   <label className="label">Project</label>
-                  <p className="text-sm text-notion-text bg-notion-hover px-3 py-2 rounded-lg">{originalBug?.project?.name || "—"}</p>
+                  <p className="text-sm text-notion-text bg-notion-hover px-3 py-2 rounded-md">{originalBug?.project?.name || "—"}</p>
                 </div>
+              </div>
+
+              <div className="card space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-notion-muted">Severity &amp; Release</h3>
+                <BugMetaFields form={form} set={set} idPrefix="editbug" />
+                <WatchersPicker
+                  watchers={form.watchers}
+                  onChange={watchers => setForm(p => ({ ...p, watchers }))}
+                  members={members}
+                />
               </div>
             </div>
           </div>

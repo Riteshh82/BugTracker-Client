@@ -1,38 +1,31 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
-import toast from "react-hot-toast";
-import { getNotifications, markAllRead, markRead } from "../../api";
-import { apiErrorMessage } from "../../api/axios";
-import { useTheme } from "../../context/ThemeContext";
-import { useSocket } from "../../context/Socketcontext";
-import { timeAgo } from "../../utils/helpers";
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import { getNotifications, markAllRead, markRead } from '../../api';
+import { apiErrorMessage } from '../../api/axios';
+import { useTheme } from '../../context/ThemeContext';
+import { useSocket } from '../../context/Socketcontext';
+import { timeAgo, notificationTarget } from '../../utils/helpers';
+import { openCommandPalette } from '../CommandPalette';
 
 const TITLE_MAP = [
-  [/^\/dashboard/, "Dashboard"],
-  [/^\/projects\/[^/]+\/bugs/, "Bug Table"],
-  [/^\/projects\/[^/]+\/kanban/, "Kanban Board"],
-  [/^\/projects\/[^/]+/, "Project"],
-  [/^\/projects/, "Projects"],
-  [/^\/bugs\/new/, "Report Bug"],
-  [/^\/bugs\/[^/]+\/edit/, "Edit Bug"],
-  [/^\/bugs\//, "Bug Details"],
-  [/^\/profile/, "Profile"],
-  [/^\/trash/, "Trash"],
+  [/^\/dashboard/, 'Dashboard'],
+  [/^\/my-work/, 'My Work'],
+  [/^\/inbox/, 'Inbox'],
+  [/^\/settings/, 'Settings'],
+  [/^\/projects\/[^/]+\/bugs/, 'Bug Table'],
+  [/^\/projects\/[^/]+\/kanban/, 'Kanban Board'],
+  [/^\/projects\/[^/]+/, 'Project'],
+  [/^\/projects/, 'Projects'],
+  [/^\/bugs\/new/, 'New Bug'],
+  [/^\/bugs\/[^/]+\/edit/, 'Edit Bug'],
+  [/^\/bugs\//, 'Bug Details'],
+  [/^\/profile/, 'Profile'],
+  [/^\/trash/, 'Trash'],
 ];
 
-// Derive an internal destination from whatever shape the notification has.
-function notificationTarget(n) {
-  const raw = n.link || n.url || n.path;
-  if (typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("//")) return raw;
-  const bugId = n.bug?._id || n.relatedBug?._id || (typeof n.bug === "string" ? n.bug : null) ||
-    (n.entityType === "Bug" ? n.entityId : null);
-  if (bugId) return `/bugs/${bugId}`;
-  const projectId = n.project?._id || (typeof n.project === "string" ? n.project : null) ||
-    (n.entityType === "Project" ? n.entityId : null);
-  if (projectId) return `/projects/${projectId}`;
-  return null;
-}
+export const notifyNotificationsChanged = () =>
+  window.dispatchEvent(new CustomEvent('bugtrackr:notifications-changed'));
 
 export default function Navbar({ onMenuToggle, sidebarOpen }) {
   const { isDark, toggleTheme } = useTheme();
@@ -41,10 +34,9 @@ export default function Navbar({ onMenuToggle, sidebarOpen }) {
   const location = useLocation();
   const [notifications, setNotifications] = useState([]);
   const [unread, setUnread] = useState(0);
-  const [notifError, setNotifError] = useState("");
+  const [notifError, setNotifError] = useState('');
   const [notifLoading, setNotifLoading] = useState(false);
   const [showNotifs, setShowNotifs] = useState(false);
-  const [search, setSearch] = useState("");
   const notifRef = useRef();
 
   const fetchNotifications = useCallback(async () => {
@@ -53,9 +45,9 @@ export default function Navbar({ onMenuToggle, sidebarOpen }) {
       const r = await getNotifications();
       setNotifications(r.data.notifications || []);
       setUnread(r.data.unreadCount || 0);
-      setNotifError("");
+      setNotifError('');
     } catch (err) {
-      setNotifError(apiErrorMessage(err, "Could not load notifications"));
+      setNotifError(apiErrorMessage(err, 'Could not load notifications'));
     } finally {
       setNotifLoading(false);
     }
@@ -63,28 +55,34 @@ export default function Navbar({ onMenuToggle, sidebarOpen }) {
 
   useEffect(() => { fetchNotifications(); }, [fetchNotifications, location.pathname]);
 
-  // Live updates: server emits 'notification' to the authenticated user.
+  useEffect(() => {
+    const refresh = () => fetchNotifications();
+    window.addEventListener('bugtrackr:notifications-changed', refresh);
+    return () => window.removeEventListener('bugtrackr:notifications-changed', refresh);
+  }, [fetchNotifications]);
+
   useEffect(() => {
     if (!socket) return undefined;
     const handler = (payload) => {
       fetchNotifications();
+      notifyNotificationsChanged();
       const message = payload?.message || payload?.notification?.message;
       if (message) toast(message);
     };
-    socket.on("notification", handler);
-    return () => socket.off("notification", handler);
+    socket.on('notification', handler);
+    return () => socket.off('notification', handler);
   }, [socket, fetchNotifications]);
 
   useEffect(() => {
     const handler = (e) => {
       if (notifRef.current && !notifRef.current.contains(e.target)) setShowNotifs(false);
     };
-    const onKey = (e) => { if (e.key === "Escape") setShowNotifs(false); };
-    document.addEventListener("mousedown", handler);
-    document.addEventListener("keydown", onKey);
+    const onKey = (e) => { if (e.key === 'Escape') setShowNotifs(false); };
+    document.addEventListener('mousedown', handler);
+    document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener("mousedown", handler);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener('mousedown', handler);
+      document.removeEventListener('keydown', onKey);
     };
   }, []);
 
@@ -93,8 +91,9 @@ export default function Navbar({ onMenuToggle, sidebarOpen }) {
       await markAllRead();
       setUnread(0);
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      notifyNotificationsChanged();
     } catch (err) {
-      toast.error(apiErrorMessage(err, "Could not mark notifications as read"));
+      toast.error(apiErrorMessage(err, 'Could not mark notifications as read'));
     }
   };
 
@@ -104,8 +103,9 @@ export default function Navbar({ onMenuToggle, sidebarOpen }) {
       setUnread((u) => Math.max(0, u - 1));
       try {
         await markRead(n._id);
+        notifyNotificationsChanged();
       } catch (err) {
-        toast.error(apiErrorMessage(err, "Could not mark notification as read"));
+        toast.error(apiErrorMessage(err, 'Could not mark notification as read'));
         fetchNotifications();
       }
     }
@@ -114,51 +114,43 @@ export default function Navbar({ onMenuToggle, sidebarOpen }) {
     if (target) navigate(target);
   };
 
-  const handleSearch = (e) => {
-    e.preventDefault();
-    const q = search.trim();
-    navigate(q ? `/projects?search=${encodeURIComponent(q)}` : "/projects");
-  };
-
-  const pageTitle = TITLE_MAP.find(([re]) => re.test(location.pathname))?.[1] || "BugTrackr";
+  const pageTitle = TITLE_MAP.find(([re]) => re.test(location.pathname))?.[1] || 'BugTrackr';
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
 
   return (
-    <header className="bg-notion-surface border-b border-notion-border px-4 sm:px-6 py-3 flex items-center gap-2 sm:gap-4">
+    <header className="bg-notion-surface border-b border-notion-border px-3 sm:px-4 h-12 flex items-center gap-2 shrink-0">
       <button
         type="button"
         onClick={onMenuToggle}
-        aria-label={sidebarOpen ? "Close navigation menu" : "Open navigation menu"}
+        aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
         aria-expanded={sidebarOpen}
         className="icon-btn md:hidden"
       >
-        <svg aria-hidden="true" className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
         </svg>
       </button>
-      <p className="text-sm font-medium text-notion-muted hidden sm:block">{pageTitle}</p>
+      <p className="text-[13px] font-medium text-notion-text hidden sm:block whitespace-nowrap">{pageTitle}</p>
 
-      <form onSubmit={handleSearch} role="search" className="flex-1 max-w-sm sm:ml-4">
-        <label htmlFor="navbar-search" className="sr-only">Search projects</label>
-        <div className="relative">
-          <svg aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-notion-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0" />
-          </svg>
-          <input
-            id="navbar-search"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search projects... (Enter)"
-            className="input input-sm pl-8"
-          />
-        </div>
-      </form>
+      <button
+        type="button"
+        onClick={openCommandPalette}
+        aria-label="Open command palette to search bugs, projects and actions"
+        aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
+        className="flex-1 max-w-sm sm:ml-3 flex items-center gap-2 px-2.5 h-8 rounded-md border border-notion-border bg-notion-bg text-xs text-notion-muted hover:text-notion-text hover:border-notion-muted/50 transition-colors"
+      >
+        <svg aria-hidden="true" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0" />
+        </svg>
+        <span className="flex-1 text-left truncate">Search bugs, projects…</span>
+        <span className="kbd hidden sm:inline-flex" aria-hidden="true">{isMac ? '⌘K' : 'Ctrl K'}</span>
+      </button>
 
-      <div className="flex items-center gap-1 sm:gap-2 ml-auto">
+      <div className="flex items-center gap-1 ml-auto">
         <button
           type="button"
           onClick={toggleTheme}
-          aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
+          aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
           aria-pressed={isDark}
           className="icon-btn"
         >
@@ -179,7 +171,7 @@ export default function Navbar({ onMenuToggle, sidebarOpen }) {
             onClick={() => setShowNotifs((p) => !p)}
             className="icon-btn relative"
             id="notifications-btn"
-            aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
+            aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
             aria-expanded={showNotifs}
             aria-haspopup="true"
           >
@@ -187,64 +179,63 @@ export default function Navbar({ onMenuToggle, sidebarOpen }) {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
             </svg>
             {unread > 0 && (
-              <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-0.5 bg-notion-accent text-white text-[9px] font-bold rounded-full flex items-center justify-center">
-                {unread > 9 ? "9+" : unread}
+              <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full flex items-center justify-center">
+                {unread > 9 ? '9+' : unread}
               </span>
             )}
           </button>
 
-          <AnimatePresence>
-            {showNotifs && (
-              <motion.div
-                initial={{ opacity: 0, y: -10, scale: 0.95 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -10, scale: 0.95 }}
-                transition={{ duration: 0.15 }}
-                role="region"
-                aria-label="Notifications"
-                className="absolute right-0 top-12 w-[min(20rem,90vw)] bg-notion-surface border border-notion-border rounded-xl shadow-2xl z-50 overflow-hidden"
-              >
-                <div className="flex items-center justify-between px-4 py-3 border-b border-notion-border">
-                  <span className="text-sm font-semibold text-notion-text">Notifications</span>
+          {showNotifs && (
+            <div
+              role="region"
+              aria-label="Notifications"
+              className="absolute right-0 top-10 w-[min(20rem,90vw)] bg-notion-surface border border-notion-border rounded-lg shadow-xl z-50 overflow-hidden"
+            >
+              <div className="flex items-center justify-between px-3 py-2 border-b border-notion-border">
+                <span className="text-[13px] font-semibold text-notion-text">Notifications</span>
+                <span className="flex items-center gap-2">
                   {unread > 0 && (
-                    <button type="button" onClick={handleMarkAll} className="text-xs text-notion-accent hover:underline min-h-[32px] px-1">
+                    <button type="button" onClick={handleMarkAll} className="text-xs text-notion-accent hover:underline min-h-[28px] px-1">
                       Mark all read
                     </button>
                   )}
-                </div>
-                <div className="max-h-80 overflow-y-auto">
-                  {notifLoading ? (
-                    <p role="status" className="text-center text-notion-muted text-sm py-8">Loading notifications...</p>
-                  ) : notifError ? (
-                    <div className="px-4 py-6 text-center">
-                      <p className="text-sm text-red-600 dark:text-red-400 mb-2">{notifError}</p>
-                      <button type="button" onClick={fetchNotifications} className="btn-secondary btn-sm">Retry</button>
-                    </div>
-                  ) : notifications.length === 0 ? (
-                    <p className="text-center text-notion-muted text-sm py-8">No notifications</p>
-                  ) : (
-                    notifications.map((n) => (
-                      <button
-                        key={n._id}
-                        type="button"
-                        onClick={() => handleNotificationClick(n)}
-                        className={`block w-full text-left px-4 py-3 border-b border-notion-border last:border-0 hover:bg-notion-hover transition-colors ${!n.isRead ? "bg-notion-accent/5" : ""}`}
-                      >
-                        <span className="block text-xs text-notion-text leading-relaxed">
-                          {!n.isRead && <span className="sr-only">Unread: </span>}
-                          {n.message}
-                        </span>
-                        <span className="block text-[10px] text-notion-muted mt-1">{timeAgo(n.createdAt)}</span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                  <Link to="/inbox" onClick={() => setShowNotifs(false)} className="text-xs text-notion-muted hover:text-notion-text hover:underline min-h-[28px] px-1 inline-flex items-center">
+                    Open inbox
+                  </Link>
+                </span>
+              </div>
+              <div className="max-h-80 overflow-y-auto">
+                {notifLoading ? (
+                  <p role="status" className="text-center text-notion-muted text-xs py-8">Loading notifications…</p>
+                ) : notifError ? (
+                  <div className="px-3 py-5 text-center">
+                    <p className="text-xs text-red-600 dark:text-red-400 mb-2">{notifError}</p>
+                    <button type="button" onClick={fetchNotifications} className="btn-secondary btn-sm">Retry</button>
+                  </div>
+                ) : notifications.length === 0 ? (
+                  <p className="text-center text-notion-muted text-xs py-8">No notifications</p>
+                ) : (
+                  notifications.slice(0, 12).map((n) => (
+                    <button
+                      key={n._id}
+                      type="button"
+                      onClick={() => handleNotificationClick(n)}
+                      className={`block w-full text-left px-3 py-2 border-b border-notion-border last:border-0 hover:bg-notion-hover transition-colors ${!n.isRead ? 'bg-blue-600/5' : ''}`}
+                    >
+                      <span className="block text-xs text-notion-text leading-relaxed">
+                        {!n.isRead && <span className="sr-only">Unread: </span>}
+                        {n.message}
+                      </span>
+                      <span className="block text-[10px] text-notion-muted mt-0.5">{timeAgo(n.createdAt)}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
-        <button type="button" onClick={() => navigate("/bugs/new")} className="btn-primary btn-sm" id="quick-add-bug">
+        <button type="button" onClick={() => navigate('/bugs/new')} className="btn-primary btn-sm" id="quick-add-bug">
           <svg aria-hidden="true" className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
           </svg>

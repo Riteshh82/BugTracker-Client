@@ -4,15 +4,19 @@ import { motion } from "framer-motion";
 import { createBug, getProjects, getModules, getFeatures, getProject } from "../api";
 import { apiErrorMessage } from "../api/axios";
 import { validateAttachments, MAX_ATTACHMENTS } from "../utils/helpers";
+import { PRIORITIES, BUG_TYPES as TYPES, PRIORITY_COLORS } from "../utils/constants";
+import { AssigneeSelect, BugMetaFields, WatchersPicker } from "../components/BugMetaFields";
+import { loadProjectMembers } from "../utils/members";
+import { canWriteBugs, projectRole, CONTRIBUTE_REASON } from "../utils/permissions";
+import { useAuth } from "../context/Authcontext.jsx";
 import toast from "react-hot-toast";
 
-const PRIORITIES = ["Blocker", "High", "Medium", "Low"];
-const TYPES = ["Bug", "Suggestion", "Improvement"];
+// A new bug starts at the head of the workflow.
 const STATUSES = ["Open", "Assigned", "In Progress"];
-const PRIORITY_COLORS = { Blocker: "#ef4444", High: "#f97316", Medium: "#eab308", Low: "#22c55e" };
 
 export default function NewBug() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
 
   const ctxProject = searchParams.get("project") || "";
@@ -26,6 +30,12 @@ export default function NewBug() {
     expectedResult: "",
     actualResult: "",
     priority: "Medium",
+    severity: "Major",
+    environment: "",
+    buildVersion: "",
+    dueDate: "",
+    assignedTo: "",
+    watchers: [],
     type: "Bug",
     status: "Open",
     project: ctxProject,
@@ -43,11 +53,13 @@ export default function NewBug() {
   const [formError, setFormError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [ctxLabels, setCtxLabels] = useState({ project: "", module: "", feature: "" });
+  const [members, setMembers] = useState([]);
+  const [ctxProjectObj, setCtxProjectObj] = useState(null);
 
   // Load context labels
   useEffect(() => {
     if (ctxProject) {
-      getProject(ctxProject).then(r => setCtxLabels(p => ({ ...p, project: r.data.project.name })))
+      getProject(ctxProject).then(r => { setCtxLabels(p => ({ ...p, project: r.data.project.name })); setCtxProjectObj(r.data.project); })
         .catch(err => setLoadError(apiErrorMessage(err, "Could not load the selected project")));
     }
   }, []);
@@ -75,6 +87,26 @@ export default function NewBug() {
     getProjects().then(r => setProjects(r.data.projects || []))
       .catch(err => setLoadError(apiErrorMessage(err, "Could not load projects")));
   }, []);
+
+  // Assignee/watcher pickers are scoped to the selected project's members.
+  useEffect(() => {
+    const projectId = form.project || ctxProject;
+    if (!projectId) { setMembers([]); return; }
+    let cancelled = false;
+    loadProjectMembers(projectId, ctxProjectObj)
+      .then(result => {
+        if (cancelled) return;
+        setMembers(result.members);
+        if (result.myRole || result.permissions) {
+          setCtxProjectObj(prev => prev && prev._id === projectId
+            ? { ...prev, myRole: result.myRole || prev.myRole, permissions: result.permissions || prev.permissions }
+            : prev);
+        }
+      })
+      .catch(err => { if (!cancelled) toast.error(apiErrorMessage(err, "Could not load project members")); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.project, ctxProject]);
 
   useEffect(() => {
     if (ctxProject || !form.project) { setModules([]); setFeatures([]); return; }
@@ -107,7 +139,11 @@ export default function NewBug() {
     setSaving(true);
     try {
       const fd = new FormData();
-      Object.entries(form).forEach(([k, v]) => { if (v) fd.append(k, typeof v === "string" ? v.trim() : v); });
+      Object.entries(form).forEach(([k, v]) => {
+        if (k === "watchers") return;
+        if (v) fd.append(k, typeof v === "string" ? v.trim() : v);
+      });
+      form.watchers.forEach(id => fd.append("watchers", id));
       files.forEach(f => fd.append("screenshots", f));
       const res = await createBug(fd);
       toast.success(`${res.data.bug.bugId} created!`);
@@ -118,6 +154,10 @@ export default function NewBug() {
       setSaving(false);
     }
   };
+
+  const selectedProject = ctxProjectObj || projects.find(p => p._id === form.project) || null;
+  const myRole = projectRole(user, selectedProject);
+  const canWrite = !selectedProject || canWriteBugs(user, selectedProject);
 
   const hasContext = ctxProject || ctxModule || ctxFeature;
   const showProject = !ctxProject;
@@ -131,19 +171,20 @@ export default function NewBug() {
         {/* Sticky header — submit always visible */}
         <div className="flex items-center justify-between mb-5">
           <div>
-            <h1 className="text-xl font-bold text-notion-text">Report a Bug</h1>
+            <h1 className="text-lg font-semibold tracking-tight text-notion-text">Report a Bug</h1>
             {hasContext && (
               <div className="flex items-center gap-1.5 mt-1 text-[11px] text-notion-muted">
-                <svg className="w-3 h-3 text-notion-accent" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                {ctxLabels.project && <span className="text-notion-accent font-medium">{ctxLabels.project}</span>}
-                {ctxLabels.module && <><span>›</span><span className="text-notion-accent font-medium">{ctxLabels.module}</span></>}
-                {ctxLabels.feature && <><span>›</span><span className="text-notion-accent font-medium">{ctxLabels.feature}</span></>}
+                <svg className="w-3 h-3 text-notion-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                {ctxLabels.project && <span className="text-notion-text font-medium">{ctxLabels.project}</span>}
+                {ctxLabels.module && <><span>›</span><span className="text-notion-text font-medium">{ctxLabels.module}</span></>}
+                {ctxLabels.feature && <><span>›</span><span className="text-notion-text font-medium">{ctxLabels.feature}</span></>}
               </div>
             )}
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={() => navigate(-1)} className="btn-secondary btn-sm">Cancel</button>
-            <button id="submit-bug" form="new-bug-form" type="submit" disabled={saving} className="btn-primary btn-sm">
+            <button id="submit-bug" form="new-bug-form" type="submit" disabled={saving || !canWrite}
+              title={canWrite ? undefined : CONTRIBUTE_REASON} className="btn-primary btn-sm">
               {saving ? (
                 <><span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />Creating...</>
               ) : (
@@ -158,6 +199,11 @@ export default function NewBug() {
 
         {(formError || loadError) && (
           <p role="alert" className="error-banner mb-4">{formError || loadError}</p>
+        )}
+        {!canWrite && (
+          <p role="status" className="notice-banner mb-4">
+            You have viewer access to this project, so you cannot report bugs here. Ask an admin for a working role.
+          </p>
         )}
         <form id="new-bug-form" onSubmit={handleSubmit} noValidate>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -203,7 +249,7 @@ export default function NewBug() {
                     {showProject && (
                       <div>
                         <label htmlFor="bug-project" className="label">Project *</label>
-                        <select id="bug-project" className="input" value={form.project} onChange={set("project")} required>
+                        <select id="bug-project" className="input" value={form.project} onChange={e => setForm(p => ({ ...p, project: e.target.value, assignedTo: "", watchers: [] }))} required>
                           <option value="">Select project</option>
                           {projects.map(p => <option key={p._id} value={p._id}>{p.name}</option>)}
                         </select>
@@ -247,7 +293,7 @@ export default function NewBug() {
                   <div className="flex flex-wrap gap-2">
                     {files.map((f, i) => (
                       <div key={i} className="flex items-center gap-1.5 text-xs bg-notion-hover px-2.5 py-1.5 rounded-lg border border-notion-border">
-                        <svg className="w-3 h-3 text-notion-accent" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14" /></svg>
+                        <svg className="w-3 h-3 text-notion-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14" /></svg>
                         <span className="text-notion-text max-w-[120px] truncate">{f.name}</span>
                         <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles(prev => prev.filter((_, j) => j !== i))} className="text-notion-muted hover:text-red-500 ml-1 p-1">×</button>
                       </div>
@@ -306,6 +352,18 @@ export default function NewBug() {
                   <label htmlFor="bug-tags" className="label">Tags</label>
                   <input id="bug-tags" className="input" placeholder="ui, critical, login" value={form.tags} onChange={set("tags")} />
                 </div>
+              </div>
+
+              <div className="card space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-notion-muted">Assignment &amp; Release</h3>
+                <AssigneeSelect form={form} set={set} members={members} idPrefix="bug" disabled={!canWrite} />
+                <BugMetaFields form={form} set={set} idPrefix="bug" disabled={!canWrite} />
+                <WatchersPicker
+                  watchers={form.watchers}
+                  onChange={watchers => setForm(p => ({ ...p, watchers }))}
+                  members={members}
+                  disabled={!canWrite}
+                />
               </div>
             </div>
           </div>

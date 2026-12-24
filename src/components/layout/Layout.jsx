@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Navbar from './Navbar';
+import CommandPalette from '../CommandPalette';
 
 export default function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -24,10 +25,11 @@ export default function Layout() {
       )}
       <div className="flex flex-col flex-1 min-w-0">
         <Navbar onMenuToggle={() => setSidebarOpen((o) => !o)} sidebarOpen={sidebarOpen} />
-        <main id="main-content" className="flex-1 overflow-y-auto p-4 sm:p-6 animate-fade-in">
+        <main id="main-content" className="flex-1 overflow-y-auto p-3 sm:p-5 animate-fade-in">
           <Outlet />
         </main>
       </div>
+      <CommandPalette />
     </div>
   );
 }
