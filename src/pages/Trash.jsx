@@ -5,7 +5,8 @@ import { getBugs, restoreBug } from '../api';
 import { apiErrorMessage } from '../api/axios';
 import { useAuth } from '../context/Authcontext.jsx';
 import { isAdmin, isReporter, EDIT_BUG_REASON } from '../utils/permissions';
-import { priorityClass, statusClass, timeAgo } from '../utils/helpers';
+import { timeAgo } from '../utils/helpers';
+import { PageHeader, PriorityChip, SeverityChip, StatusChip } from '../components/ui';
 import toast from 'react-hot-toast';
 
 export default function Trash() {
@@ -35,14 +36,12 @@ export default function Trash() {
 
   return (
     <div className="max-w-5xl mx-auto">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-notion-text flex items-center gap-2">
-            <span>🗑️</span> Trash
-          </h1>
-          <p className="text-notion-muted text-sm mt-1">Soft-deleted bugs — restore or permanently manage them</p>
-        </div>
-        <span className="text-xs text-notion-muted">{bugs.length} item{bugs.length !== 1 ? 's' : ''}</span>
+      <div className="mb-4">
+        <PageHeader
+          title="Trash"
+          subtitle="Soft-deleted bugs — restore them if they were removed by mistake"
+          actions={<span className="text-xs text-notion-muted">{bugs.length} item{bugs.length !== 1 ? 's' : ''}</span>}
+        />
       </div>
 
       {error && (
@@ -56,10 +55,9 @@ export default function Trash() {
           {[1,2,3].map(i => <div key={i} aria-hidden="true" className="card h-16 animate-pulse bg-notion-hover" />)}
         </div>
       ) : bugs.length === 0 ? (
-        <div className="text-center py-24">
-          <div className="text-6xl mb-4">🎉</div>
-          <h2 className="text-lg font-semibold text-notion-text">Trash is empty</h2>
-          <p className="text-notion-muted text-sm mt-1">No deleted bugs found</p>
+        <div className="card text-center py-14">
+          <h2 className="text-sm font-semibold text-notion-text">Trash is empty</h2>
+          <p className="text-notion-muted text-xs mt-1">No deleted bugs found</p>
         </div>
       ) : (
         <div className="space-y-2">

@@ -2,27 +2,33 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Corporate design tokens (Phase 1): zinc/neutral surfaces, one blue accent,
+ * 13px base type and compact controls. The --notion-* variable names are
+ * kept so existing utility classes (bg-notion-surface, text-notion-muted…)
+ * keep working while the palette changes underneath them.
+ */
 @layer base {
   :root {
-    --notion-bg: 250 250 250;
+    --notion-bg: 250 250 250;          /* zinc-50 */
     --notion-surface: 255 255 255;
-    --notion-text: 17 17 17;
-    --notion-muted: 95 99 110;
-    --notion-border: 229 231 235;
-    --notion-hover: 245 245 245;
-    --notion-accent: 124 58 237;
-    --notion-accent-hover: 109 40 217;
+    --notion-text: 24 24 27;           /* zinc-900 */
+    --notion-muted: 82 82 91;          /* zinc-600 */
+    --notion-border: 228 228 231;      /* zinc-200 */
+    --notion-hover: 244 244 245;       /* zinc-100 */
+    --notion-accent: 37 99 235;        /* blue-600 */
+    --notion-accent-hover: 29 78 216;  /* blue-700 */
     color-scheme: light;
   }
   .dark {
-    --notion-bg: 15 15 18;
-    --notion-surface: 26 26 32;
-    --notion-text: 237 237 240;
-    --notion-muted: 165 165 175;
-    --notion-border: 48 48 58;
-    --notion-hover: 38 38 46;
-    --notion-accent: 139 92 246;
-    --notion-accent-hover: 124 58 237;
+    --notion-bg: 9 9 11;               /* zinc-950 */
+    --notion-surface: 24 24 27;        /* zinc-900 */
+    --notion-text: 244 244 245;        /* zinc-100 */
+    --notion-muted: 161 161 170;       /* zinc-400 */
+    --notion-border: 39 39 42;         /* zinc-800 */
+    --notion-hover: 39 39 42;          /* zinc-800 */
+    --notion-accent: 96 165 250;       /* blue-400 */
+    --notion-accent-hover: 147 197 253;/* blue-300 */
     color-scheme: dark;
   }
 
@@ -30,20 +36,21 @@
 
   body {
     @apply bg-notion-bg text-notion-text font-sans antialiased;
+    font-size: 13px;
+    line-height: 1.45;
     min-height: 100vh;
   }
 
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
-  ::-webkit-scrollbar-track { @apply bg-notion-bg; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { @apply bg-transparent; }
   ::-webkit-scrollbar-thumb { @apply bg-notion-border rounded-full; }
   ::-webkit-scrollbar-thumb:hover { @apply bg-notion-muted; }
 
-  ::selection { @apply bg-notion-accent/30; }
+  ::selection { @apply bg-notion-accent/25; }
 
-  /* Visible keyboard focus everywhere */
   :focus-visible {
     outline: 2px solid rgb(var(--notion-accent));
-    outline-offset: 2px;
+    outline-offset: 1px;
     border-radius: 4px;
   }
 
@@ -53,99 +60,110 @@
       transition-duration: 0.01ms !important;
     }
   }
+
+  /* Density preference (Settings → Preferences) */
+  html[data-density='compact'] .card { padding: 0.75rem; }
+  html[data-density='compact'] .sidebar-item { min-height: 28px; padding-top: 0.25rem; padding-bottom: 0.25rem; }
+  html[data-density='comfortable'] .card { padding: 1.25rem; }
+  html[data-density='comfortable'] .sidebar-item { min-height: 38px; }
 }
 
 @layer components {
   .card {
-    @apply bg-notion-surface border border-notion-border rounded-xl p-5 transition-all duration-200;
+    @apply bg-notion-surface border border-notion-border rounded-lg p-4 transition-colors duration-150;
   }
-  .card-hover {
-    @apply card hover:border-notion-accent/40 hover:shadow-lg hover:shadow-notion-accent/5;
-  }
+  .card-hover { @apply card hover:border-notion-muted/50; }
 
   .btn {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] rounded-lg font-medium text-sm transition-all duration-200 cursor-pointer select-none disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[32px] rounded-md font-medium text-[13px] transition-colors duration-150 cursor-pointer select-none disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap;
   }
   .btn-primary {
-    @apply btn bg-notion-accent text-white hover:bg-notion-accent-hover active:scale-95 shadow-lg shadow-notion-accent/20;
+    @apply btn bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white;
   }
   .btn-secondary {
-    @apply btn bg-notion-surface border border-notion-border text-notion-text hover:bg-notion-hover hover:border-notion-accent/40 active:scale-95;
+    @apply btn bg-notion-surface border border-notion-border text-notion-text hover:bg-notion-hover;
   }
-  .btn-ghost {
-    @apply btn text-notion-muted hover:bg-notion-hover hover:text-notion-text active:scale-95;
-  }
+  .btn-ghost { @apply btn text-notion-muted hover:bg-notion-hover hover:text-notion-text; }
   .btn-danger {
-    @apply btn bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/20 active:scale-95;
+    @apply btn bg-red-600/10 border border-red-600/30 text-red-700 dark:text-red-400 hover:bg-red-600/20;
   }
-  .btn-sm { @apply text-xs px-3 py-1.5 min-h-[36px]; }
-  .btn-lg { @apply text-base px-6 py-3; }
+  .btn-sm { @apply text-xs px-2.5 py-1 min-h-[28px]; }
+  .btn-lg { @apply text-sm px-4 py-2 min-h-[38px]; }
   .icon-btn {
-    @apply inline-flex items-center justify-center w-10 h-10 rounded-lg text-notion-muted hover:bg-notion-hover hover:text-notion-text transition-colors shrink-0;
+    @apply inline-flex items-center justify-center w-8 h-8 rounded-md text-notion-muted hover:bg-notion-hover hover:text-notion-text transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed;
   }
 
   .input {
-    @apply w-full bg-notion-bg border border-notion-border rounded-lg px-3 py-2.5 min-h-[40px] text-sm text-notion-text placeholder-notion-muted
-    focus:outline-none focus:border-notion-accent focus:ring-1 focus:ring-notion-accent/30 transition-all duration-200
+    @apply w-full bg-notion-surface border border-notion-border rounded-md px-2.5 py-1.5 min-h-[32px] text-[13px] text-notion-text placeholder-notion-muted
+    focus:outline-none focus:border-notion-accent focus:ring-2 focus:ring-notion-accent/25 transition-colors duration-150
     disabled:opacity-50 disabled:cursor-not-allowed;
   }
-  .input-sm { @apply text-xs px-2.5 py-1.5 min-h-[36px]; }
-  .label { @apply block text-xs font-medium text-notion-muted mb-1.5 uppercase tracking-wide; }
-  .field-error { @apply text-xs text-red-600 dark:text-red-400 mt-1.5; }
-  .field-hint { @apply text-xs text-notion-muted mt-1.5; }
+  .input-sm { @apply text-xs px-2 py-1 min-h-[28px]; }
+  .label { @apply block text-[11px] font-medium text-notion-muted mb-1 uppercase tracking-wide; }
+  .field-error { @apply text-xs text-red-600 dark:text-red-400 mt-1; }
+  .field-hint { @apply text-xs text-notion-muted mt-1; }
 
-  .badge { @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold; }
+  /* Chips: small, square-ish, one muted tint per meaning. */
+  .badge { @apply inline-flex items-center gap-1 px-1.5 py-px rounded text-[11px] font-medium leading-4 whitespace-nowrap; }
 
-  .badge-blocker { @apply badge bg-red-500/15 text-red-700 dark:text-red-300 border border-red-500/30; }
-  .badge-high    { @apply badge bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/30; }
-  .badge-medium  { @apply badge bg-yellow-500/15 text-yellow-800 dark:text-yellow-300 border border-yellow-500/30; }
-  .badge-low     { @apply badge bg-green-500/15 text-green-700 dark:text-green-300 border border-green-500/30; }
+  .badge-blocker { @apply badge bg-red-600/10 text-red-700 dark:text-red-300 border border-red-600/25; }
+  .badge-high    { @apply badge bg-orange-600/10 text-orange-700 dark:text-orange-300 border border-orange-600/25; }
+  .badge-medium  { @apply badge bg-yellow-600/10 text-yellow-800 dark:text-yellow-300 border border-yellow-600/25; }
+  .badge-low     { @apply badge bg-notion-hover text-notion-muted border border-notion-border; }
 
-  .badge-open        { @apply badge bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30; }
-  .badge-assigned    { @apply badge bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30; }
-  .badge-in-progress { @apply badge bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30; }
-  .badge-resolved    { @apply badge bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30; }
-  .badge-closed      { @apply badge bg-gray-500/15 text-gray-700 dark:text-gray-300 border border-gray-500/30; }
-  .badge-reopened    { @apply badge bg-red-500/15 text-red-700 dark:text-red-300 border border-red-500/30; }
+  .badge-sev-critical { @apply badge bg-red-600 text-white border border-red-700; }
+  .badge-sev-major    { @apply badge bg-orange-600/10 text-orange-700 dark:text-orange-300 border border-orange-600/25; }
+  .badge-sev-minor    { @apply badge bg-yellow-600/10 text-yellow-800 dark:text-yellow-300 border border-yellow-600/25; }
+  .badge-sev-trivial  { @apply badge bg-notion-hover text-notion-muted border border-notion-border; }
 
-  .badge-bug         { @apply badge bg-red-500/10 text-red-700 dark:text-red-300; }
-  .badge-suggestion  { @apply badge bg-sky-500/10 text-sky-700 dark:text-sky-300; }
-  .badge-improvement { @apply badge bg-violet-500/10 text-violet-700 dark:text-violet-300; }
+  .badge-open        { @apply badge bg-blue-600/10 text-blue-700 dark:text-blue-300 border border-blue-600/25; }
+  .badge-assigned    { @apply badge bg-violet-600/10 text-violet-700 dark:text-violet-300 border border-violet-600/25; }
+  .badge-in-progress { @apply badge bg-amber-600/10 text-amber-800 dark:text-amber-300 border border-amber-600/25; }
+  .badge-fixed       { @apply badge bg-cyan-600/10 text-cyan-700 dark:text-cyan-300 border border-cyan-600/25; }
+  .badge-retest      { @apply badge bg-pink-600/10 text-pink-700 dark:text-pink-300 border border-pink-600/25; }
+  .badge-verified    { @apply badge bg-emerald-600/10 text-emerald-700 dark:text-emerald-300 border border-emerald-600/25; }
+  .badge-resolved    { @apply badge bg-emerald-600/10 text-emerald-700 dark:text-emerald-300 border border-emerald-600/25; }
+  .badge-closed      { @apply badge bg-notion-hover text-notion-muted border border-notion-border; }
+  .badge-reopened    { @apply badge bg-red-600/10 text-red-700 dark:text-red-300 border border-red-600/25; }
+
+  .badge-bug         { @apply badge bg-notion-hover text-notion-text border border-notion-border; }
+  .badge-suggestion  { @apply badge bg-notion-hover text-notion-muted border border-notion-border; }
+  .badge-improvement { @apply badge bg-notion-hover text-notion-muted border border-notion-border; }
 
   .sidebar-item {
-    @apply flex items-center gap-3 px-3 py-2 min-h-[40px] rounded-lg text-sm text-notion-muted hover:bg-notion-hover hover:text-notion-text cursor-pointer transition-all duration-150 select-none;
+    @apply flex items-center gap-2.5 px-2.5 py-1.5 min-h-[32px] rounded-md text-[13px] text-notion-muted hover:bg-notion-hover hover:text-notion-text cursor-pointer transition-colors duration-100 select-none;
   }
-  .sidebar-item.active { @apply bg-notion-accent/15 text-notion-accent font-medium; }
+  .sidebar-item.active { @apply bg-notion-hover text-notion-text font-medium; }
 
-  .table-row {
-    @apply border-b border-notion-border hover:bg-notion-hover/50 transition-colors duration-100;
-  }
-  .table-header { @apply text-xs font-semibold text-notion-muted uppercase tracking-wider; }
+  .table-row { @apply border-b border-notion-border hover:bg-notion-hover/60 transition-colors duration-100; }
+  .table-header { @apply text-[11px] font-medium text-notion-muted uppercase tracking-wide; }
 
   .modal-overlay {
-    @apply fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4;
+    @apply fixed inset-0 bg-zinc-950/50 z-50 flex items-center justify-center p-4;
   }
   .modal-box {
-    @apply bg-notion-surface border border-notion-border rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto animate-slide-up text-notion-text;
+    @apply bg-notion-surface border border-notion-border rounded-xl shadow-xl w-full max-h-[90vh] overflow-y-auto animate-slide-up text-notion-text;
   }
 
   .divider { @apply border-t border-notion-border; }
-  .stat-card { @apply card flex flex-col gap-2; }
+  .stat-card { @apply card flex flex-col gap-1; }
   .kanban-col {
-    @apply bg-notion-surface/50 border border-notion-border rounded-xl p-4 min-h-[200px] flex flex-col gap-3;
+    @apply bg-notion-hover/50 dark:bg-notion-surface/60 border border-notion-border rounded-lg p-2.5 min-h-[160px] flex flex-col gap-2;
   }
   .error-banner {
-    @apply flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300;
+    @apply flex items-center justify-between gap-3 rounded-lg border border-red-600/30 bg-red-600/10 px-3 py-2 text-[13px] text-red-700 dark:text-red-300;
+  }
+  .notice-banner {
+    @apply flex items-center justify-between gap-3 rounded-lg border border-notion-border bg-notion-hover px-3 py-2 text-[13px] text-notion-muted;
+  }
+  .kbd {
+    @apply inline-flex items-center px-1 py-px rounded border border-notion-border bg-notion-bg text-[10px] font-medium text-notion-muted;
   }
 }
 
 @layer utilities {
-  .text-gradient {
-    @apply bg-gradient-to-r from-violet-500 to-indigo-500 dark:from-violet-400 dark:to-indigo-400 bg-clip-text text-transparent;
-  }
-  .glass {
-    @apply bg-white/5 backdrop-blur-md border border-white/10;
-  }
+  /* Kept for compatibility; corporate shell uses a solid colour, no gradient. */
+  .text-gradient { @apply text-notion-text; }
   .no-scrollbar::-webkit-scrollbar { display: none; }
   .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 }

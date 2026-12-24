@@ -11,13 +11,31 @@ function initialTheme() {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
 }
 
+function initialDensity() {
+  try {
+    const stored = localStorage.getItem('density');
+    if (stored === 'compact' || stored === 'comfortable') return stored;
+  } catch { /* storage unavailable */ }
+  return 'comfortable';
+}
+
 export const ThemeProvider = ({ children }) => {
   const [isDark, setIsDark] = useState(initialTheme);
+  const [density, setDensityState] = useState(initialDensity);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
     document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
   }, [isDark]);
+
+  useEffect(() => {
+    document.documentElement.dataset.density = density;
+  }, [density]);
+
+  const setDensity = useCallback((next) => {
+    setDensityState(next);
+    try { localStorage.setItem('density', next); } catch { /* ignore */ }
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setIsDark((prev) => {
@@ -29,7 +47,7 @@ export const ThemeProvider = ({ children }) => {
   }, []);
 
   return (
-    <ThemeContext.Provider value={{ isDark, toggleTheme }}>
+    <ThemeContext.Provider value={{ isDark, toggleTheme, density, setDensity }}>
       {children}
     </ThemeContext.Provider>
   );

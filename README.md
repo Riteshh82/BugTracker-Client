@@ -1,7 +1,9 @@
 # BugTrackr — Bug Tracking Client
 
-A Notion + Jira style bug tracker for small teams: projects → modules →
-features → bugs, with a priority Kanban board, Excel import, comments,
+A QA defect and release-readiness tracker for small teams:
+projects → modules → features → bugs, with project roles (RBAC), a
+status-workflow Kanban board, My Work and Inbox queues, a ⌘K command
+palette, bulk updates, CSV export, Excel import, comments,
 activity/history, notifications, trash/restore, dashboard analytics,
 light/dark themes and realtime notification updates.
 
@@ -11,29 +13,58 @@ authentication, authorization and persistence.
 
 ## Features
 
-- Email/password auth; new accounts default to the **Developer** role
-  (roles are assigned server-side, never self-selected at registration).
-- Projects with owner/member roles; members are added by exact email
-  lookup (no public user directory).
-- Modules and features per project; bugs with priority, status, type,
-  tags, assignee (scoped to project members), steps/expected/actual,
-  and image/PDF attachments (max 5 files, 10MB each).
-- Bug table with sortable columns and inline priority/status selects;
-  Kanban board by priority with drag-and-drop, keyboard dragging and a
-  per-card priority menu.
-- Excel bulk import into the project you are viewing (no need to type
-  an exact project name in the spreadsheet), with template download
-  and per-row error reporting.
+- Email/password auth; new accounts default to the **Developer** account
+  role (roles are assigned server-side, never self-selected).
+- **Project roles**: owner / admin / QA / developer / viewer.
+  Viewers are read-only; only owner/admin/QA can verify or close bugs;
+  only the owner can delete a project. The UI prefers the backend's
+  `myRole` + `permissions[]` and falls back to a legacy derivation
+  (owner, global Admin/QA, member) — see `src/utils/permissions.js`.
+  Members, roles and the project audit log are managed in
+  **Settings** (`/settings?project=<id>`); members are added by exact
+  email with a chosen role (no public user directory).
+- **Bug workflow**: Open → Assigned → In Progress → Fixed →
+  Ready for Retest → Verified → Closed, plus Resolved and Reopened.
+  The legal transitions live in `src/utils/constants.js`
+  (`STATUS_TRANSITIONS`) and drive every status select, the Kanban
+  board and bulk actions, so illegal moves are never offered.
+- Bugs carry priority, **severity** (Critical/Major/Minor/Trivial),
+  type, **environment**, **build version**, **due date**, assignee and
+  **watchers** (multi-select from project members, with a Watch toggle
+  on the bug page), plus steps/expected/actual, tags and image/PDF
+  attachments (max 5 files, 10MB each).
+- **Corporate shell**: zinc/neutral design tokens, 13px base type,
+  compact rows and controls, shared chips/avatars/buttons/inputs/modals
+  (`src/components/ui`), light/dark themes, a density preference, a
+  collapsible sidebar and a mobile navigation drawer.
+- **My Work** (`/my-work`): assigned / reported / watching / due-soon /
+  overdue queues. **Inbox** (`/inbox`): notifications grouped by day
+  with unread filter, mark-read / mark-all-read and click-through.
+  The sidebar shows the unread count.
+- **⌘K / Ctrl+K command palette**: search bugs by ID or title and
+  projects, or jump to New Bug / Dashboard / My Work / Inbox /
+  Projects / Trash / Settings, with full keyboard navigation.
+- **Bug table**: URL-synced filters (status, priority, severity,
+  environment, type, assignee, due window, module, feature, search,
+  sort — links are shareable and back/forward works), built-in and
+  localStorage **saved views**, row selection with a **bulk action bar**
+  (status/priority/severity/assignee/environment/due/build, with
+  per-bug partial-failure reporting), **CSV export** of the filtered
+  set, and inline status/priority editing limited to legal moves.
+- **Kanban by status** (all nine columns, horizontally scrollable):
+  drag-and-drop, keyboard dragging and a per-card status menu.
+  Illegal drops are rejected with feedback and revert; compact cards
+  show severity, priority, assignee and due date.
+- Excel bulk import into the project you are viewing, with template
+  download and per-row error reporting.
 - Comments, activity log and field history per bug; soft-delete trash
   with restore.
-- Notifications with unread badge, mark-read and deep links; live
-  updates over Socket.IO using an authenticated handshake.
 - Dashboard analytics (priority/type/status charts, bugs over time,
   top reporters) filterable by project/module/feature.
 - Accessible UI: labelled forms with inline errors, focus-managed
   dialogs (Escape, focus trap, focus return), keyboard-operable
-  table/Kanban, visible focus rings, mobile navigation drawer,
-  light/dark theme following your stored choice or OS preference.
+  table/Kanban/palette, visible focus rings, `aria-live` move
+  announcements, reduced-motion support.
 
 ## Getting started
 
@@ -71,9 +102,26 @@ npm run preview  # preview the production build locally
   `message` inline/toasts.
 - `POST /api/auth/register` ignores any `role`; password minimum is
   8 characters; emails are normalized (trim + lowercase) client-side.
-- `GET /api/auth/users?projectId=<id>` returns the project owner and
-  members (used for assignee pickers).
-  `GET /api/auth/users?search=<exact email>` returns only an exact
+- Project list/detail include `myRole` and `permissions[]`.
+  `GET /api/projects/:id/members` returns
+  `{ success, myRole, permissions, members: [{ user, role, isOwner, joinedAt }] }`;
+  `POST /api/projects/:id/members` accepts `{ userId | email, role }`;
+  `PATCH`/`DELETE /api/projects/:id/members/:userId` change role /
+  remove. `GET /api/projects/:id/audit?limit=&page=` returns
+  `{ success, events, total, page, limit }` (owner/admin only).
+  If the members endpoint is unavailable (403/404), member pickers
+  fall back to `GET /api/auth/users?projectId=<id>`.
+- `PATCH /api/bugs/bulk` with `{ ids, updates }` returns
+  `{ success, updated, failed: [{ id, message }] }`; failures stay
+  selected in the table and are listed with their messages.
+  `GET /api/bugs/export?...` returns a CSV blob honouring the same
+  filters as `GET /api/bugs` (the filename is taken from
+  `Content-Disposition` when present).
+- Bug create sends multipart form data; `watchers` is repeated once
+  per watcher id. Bug update sends JSON, including `watchers` as an
+  array of user ids and `dueDate`/`environment`/`assignedTo` as
+  `null` to clear them.
+- `GET /api/auth/users?search=<exact email>` returns only an exact
   email match (used to add members). No parameters returns an empty
   list — the client never preloads all users.
 - Socket.IO connects with `auth: { token }`; the server derives the
@@ -91,24 +139,31 @@ npm run preview  # preview the production build locally
 ```
 src/
   api/          axios instance (URL normalization, 401 handling) + endpoints
-  components/   FilterBar, modals, layout (sidebar/navbar)
-  context/      Auth, Socket, Theme, Filters
+  components/   FilterBar, CommandPalette, BugMetaFields, modals,
+                layout (sidebar/navbar), ui/ primitives
+  context/      Auth, Socket, Theme (+density), Filters (+URL sync helpers)
   hooks/        useModalA11y (dialog focus management)
-  pages/        Login, Register, Dashboard, Projects, ProjectDetail,
-                BugTable, KanbanBoard, BugDetail, NewBug, EditBug,
-                Profile, Trash
-  utils/        formatting helpers, permission gating, upload validation
+  pages/        Login, Register, Dashboard, MyWork, Inbox, Settings,
+                Projects, ProjectDetail, BugTable, KanbanBoard,
+                BugDetail, NewBug, EditBug, Profile, Trash
+  utils/        constants (enums, workflow, colours), permissions
+                (RBAC matrix), members loader, formatting helpers
 ```
 
 Permission gating in `src/utils/permissions.js` mirrors the server
-rules (owner/Admin manage projects and delete; reporter/owner/Admin
-edit and trash bugs; reporter/assignee/members change status) so
-users are not offered actions that will fail — the server remains the
-security boundary.
+rules (project update owner/admin; delete owner; members owner/admin;
+module/feature write non-viewer, delete owner/admin; bug write
+non-viewer, delete owner/admin/reporter; audit owner/admin; export
+non-viewer) so users are not offered actions that will fail — the
+server remains the security boundary.
 
 ## Known limitations
 
 - The JWT is stored in `localStorage`; an httpOnly-cookie session
   would be stronger and needs backend support.
+- My Work derives its queues client-side from up to 500 accessible
+  bugs; very large workspaces would want server-side queue filters.
+- Saved table views are per-browser (localStorage), not shared with
+  the team.
 - No automated tests yet; verify changes with `npm run build` and a
   manual pass (keyboard-only navigation, mobile width, dark mode).

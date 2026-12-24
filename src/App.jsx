@@ -19,12 +19,15 @@ const NewBug = lazy(() => import("./pages/NewBug"));
 const EditBug = lazy(() => import("./pages/EditBug"));
 const Profile = lazy(() => import("./pages/Profile"));
 const Trash = lazy(() => import("./pages/Trash"));
+const MyWork = lazy(() => import("./pages/MyWork"));
+const Inbox = lazy(() => import("./pages/Inbox"));
+const Settings = lazy(() => import("./pages/Settings"));
 
 function PageLoading() {
   return (
     <div role="status" aria-live="polite" className="min-h-[50vh] flex items-center justify-center bg-notion-bg">
       <div className="flex flex-col items-center gap-4">
-        <div aria-hidden="true" className="w-8 h-8 border-2 border-notion-accent border-t-transparent rounded-full animate-spin" />
+        <div aria-hidden="true" className="w-7 h-7 border-2 border-zinc-400 border-t-transparent rounded-full animate-spin" />
         <p className="text-notion-muted text-sm">Loading BugTrackr...</p>
       </div>
     </div>
@@ -67,6 +70,9 @@ function AppRoutes() {
         <Route path="/" element={<PrivateRoute><Layout /></PrivateRoute>}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
+          <Route path="my-work" element={<MyWork />} />
+          <Route path="inbox" element={<Inbox />} />
+          <Route path="settings" element={<Settings />} />
           <Route path="projects" element={<Projects />} />
           <Route path="projects/:id" element={<ProjectDetail />} />
           <Route path="projects/:id/bugs" element={<BugTable />} />
@@ -99,10 +105,10 @@ export default function App() {
                     background: "rgb(var(--notion-surface))",
                     color: "rgb(var(--notion-text))",
                     border: "1px solid rgb(var(--notion-border))",
-                    borderRadius: "10px",
-                    fontSize: "14px",
+                    borderRadius: "8px",
+                    fontSize: "13px",
                   },
-                  success: { iconTheme: { primary: "#7c3aed", secondary: "#fff" } },
+                  success: { iconTheme: { primary: "#18181b", secondary: "#fff" } },
                 }}
               />
             </FilterProvider>

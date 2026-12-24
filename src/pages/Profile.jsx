@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "../context/Authcontext.jsx";
-import { initials, avatarColor } from "../utils/helpers";
+import { Avatar, Chip } from "../components/ui";
 import toast from "react-hot-toast";
 import { apiErrorMessage } from "../api/axios";
 
@@ -30,14 +30,6 @@ export default function Profile() {
     }
   };
 
-  const bg = avatarColor(user?.name || "");
-  const ini = initials(user?.name || "");
-
-  const roleColors = {
-    Admin: "text-red-400 bg-red-500/10",
-    Developer: "text-blue-400 bg-blue-500/10",
-    QA: "text-emerald-400 bg-emerald-500/10",
-  };
 
   return (
     <div className="max-w-2xl mx-auto">
@@ -46,24 +38,17 @@ export default function Profile() {
         animate={{ opacity: 1, y: 0 }}
         className="space-y-6"
       >
-        <h1 className="text-2xl font-bold text-notion-text">Profile</h1>
+        <h1 className="text-lg font-semibold tracking-tight text-notion-text">Profile</h1>
 
         <div className="card">
           <div className="flex items-center gap-6 mb-6 pb-6 border-b border-notion-border">
-            <div
-              className="w-20 h-20 rounded-2xl flex items-center justify-center text-white text-2xl font-bold shadow-xl"
-              style={{ background: `linear-gradient(135deg, ${bg}, ${bg}99)` }}
-            >
-              {ini}
-            </div>
+            <Avatar user={user} size={56} />
             <div>
               <h2 className="text-xl font-semibold text-notion-text">
                 {user?.name}
               </h2>
               <p className="text-notion-muted text-sm">{user?.email}</p>
-              <span className={`badge mt-2 ${roleColors[user?.role] || ""}`}>
-                {user?.role}
-              </span>
+              <span className="mt-2 inline-flex"><Chip>{user?.role}</Chip></span>
             </div>
           </div>
 
