@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { useAuth } from "../context/Authcontext.jsx";
 import { initials, avatarColor } from "../utils/helpers";
 import toast from "react-hot-toast";
+import { apiErrorMessage } from "../api/axios";
 
 export default function Profile() {
   const { user, updateProfile, logout } = useAuth();
@@ -11,17 +12,22 @@ export default function Profile() {
     avatar: user?.avatar || "",
   });
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const name = form.name.trim();
+    if (!name) { setError("Display name is required"); return; }
+    setError("");
     setSaving(true);
     try {
-      await updateProfile(form);
+      await updateProfile({ ...form, name });
       toast.success("Profile updated!");
-    } catch {
-      toast.error("Update failed");
+    } catch (err) {
+      setError(apiErrorMessage(err, "Update failed. Please try again."));
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   const bg = avatarColor(user?.name || "");
@@ -61,11 +67,15 @@ export default function Profile() {
             </div>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            {error && <p role="alert" className="error-banner">{error}</p>}
             <div>
-              <label className="label">Display Name</label>
+              <label htmlFor="profile-name" className="label">Display Name</label>
               <input
                 id="profile-name"
+                name="name"
+                autoComplete="name"
+                aria-invalid={Boolean(error)}
                 className="input"
                 value={form.name}
                 onChange={(e) =>
@@ -74,18 +84,24 @@ export default function Profile() {
               />
             </div>
             <div>
-              <label className="label">Email</label>
+              <label htmlFor="profile-email" className="label">Email</label>
               <input
+                id="profile-email"
+                name="email"
+                type="email"
+                autoComplete="email"
                 className="input opacity-50 cursor-not-allowed"
-                value={user?.email}
+                value={user?.email || ""}
                 disabled
               />
             </div>
             <div>
-              <label className="label">Role</label>
+              <label htmlFor="profile-role" className="label">Role</label>
               <input
+                id="profile-role"
+                name="role"
                 className="input opacity-50 cursor-not-allowed"
-                value={user?.role}
+                value={user?.role || ""}
                 disabled
               />
             </div>
@@ -118,28 +134,6 @@ export default function Profile() {
           </form>
         </div>
 
-        {/* Stats */}
-        {/* <div className="card">
-          <h3 className="text-sm font-semibold text-notion-text mb-4">
-            Account Info
-          </h3>
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <p className="label">Member Since</p>
-              <p className="text-notion-text">
-                {user?.createdAt
-                  ? new Date(user.createdAt).toLocaleDateString()
-                  : "—"}
-              </p>
-            </div>
-            <div>
-              <p className="label">User ID</p>
-              <p className="text-notion-muted font-mono text-xs truncate">
-                {user?._id}
-              </p>
-            </div>
-          </div>
-        </div> */}
       </motion.div>
     </div>
   );

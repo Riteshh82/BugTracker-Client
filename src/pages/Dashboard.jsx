@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
 import { getAnalytics, getProjects, getModules, getFeatures } from "../api";
+import { apiErrorMessage } from "../api/axios";
+import toast from "react-hot-toast";
 import { useAuth } from "../context/Authcontext.jsx";
 import { useFilters } from "../context/FilterContext";
 
@@ -38,24 +39,28 @@ const CustomTooltip = ({ active, payload, label }) => {
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const navigate = useNavigate();
-  const { filters, setFilter, setMany, toQueryParams } = useFilters();
+  const { filters, setFilter, setMany } = useFilters();
 
   const [data, setData] = useState(null);
   const [projects, setProjects] = useState([]);
   const [modules, setModules] = useState([]);
   const [features, setFeatures] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   // Load projects once
   useEffect(() => {
-    getProjects().then(r => setProjects(r.data.projects)).catch(() => {});
+    getProjects()
+      .then(r => setProjects(r.data.projects || []))
+      .catch(err => toast.error(apiErrorMessage(err, "Could not load projects")));
   }, []);
 
   // Load modules when project changes
   useEffect(() => {
     if (!filters.project) { setModules([]); setFeatures([]); setFilter('module', ''); setFilter('feature', ''); return; }
-    getModules(filters.project).then(r => setModules(r.data.modules)).catch(() => {});
+    getModules(filters.project)
+      .then(r => setModules(r.data.modules || []))
+      .catch(err => toast.error(apiErrorMessage(err, "Could not load modules")));
     setFilter('module', '');
     setFilter('feature', '');
   }, [filters.project]);
@@ -63,7 +68,9 @@ export default function Dashboard() {
   // Load features when module changes
   useEffect(() => {
     if (!filters.module) { setFeatures([]); setFilter('feature', ''); return; }
-    getFeatures(filters.module).then(r => setFeatures(r.data.features)).catch(() => {});
+    getFeatures(filters.module)
+      .then(r => setFeatures(r.data.features || []))
+      .catch(err => toast.error(apiErrorMessage(err, "Could not load features")));
     setFilter('feature', '');
   }, [filters.module]);
 
@@ -74,8 +81,8 @@ export default function Dashboard() {
     if (filters.module) params.module = filters.module;
     if (filters.feature) params.feature = filters.feature;
     getAnalytics(params)
-      .then(r => setData(r.data))
-      .catch(() => {})
+      .then(r => { setData(r.data); setError(""); })
+      .catch(err => setError(apiErrorMessage(err, "Could not load dashboard data")))
       .finally(() => setLoading(false));
   }, [filters.project, filters.module, filters.feature]);
 
@@ -83,8 +90,8 @@ export default function Dashboard() {
 
   if (loading)
     return (
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-        {[1, 2, 3, 4].map(i => <div key={i} className="stat-card h-28 animate-pulse bg-notion-hover" />)}
+      <div role="status" aria-label="Loading dashboard" className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+        {[1, 2, 3, 4].map(i => <div key={i} aria-hidden="true" className="stat-card h-28 animate-pulse bg-notion-hover" />)}
       </div>
     );
 
@@ -108,21 +115,28 @@ export default function Dashboard() {
 
         {/* Context filters: Project → Module → Feature */}
         <div className="flex items-center gap-2 flex-wrap">
-          <select className="input w-44" value={filters.project} onChange={e => setFilter('project', e.target.value)}>
+          <label htmlFor="dashboard-project" className="sr-only">Filter by project</label>
+          <select id="dashboard-project" className="input w-44" value={filters.project} onChange={e => setFilter('project', e.target.value)}>
             <option value="">All Projects</option>
             {projects.map(p => <option key={p._id} value={p._id}>{p.name}</option>)}
           </select>
           {modules.length > 0 && (
-            <select className="input w-40" value={filters.module} onChange={e => setFilter('module', e.target.value)}>
+            <>
+            <label htmlFor="dashboard-module" className="sr-only">Filter by module</label>
+            <select id="dashboard-module" className="input w-40" value={filters.module} onChange={e => setFilter('module', e.target.value)}>
               <option value="">All Modules</option>
               {modules.map(m => <option key={m._id} value={m._id}>{m.name}</option>)}
             </select>
+            </>
           )}
           {features.length > 0 && (
-            <select className="input w-40" value={filters.feature} onChange={e => setFilter('feature', e.target.value)}>
+            <>
+            <label htmlFor="dashboard-feature" className="sr-only">Filter by feature</label>
+            <select id="dashboard-feature" className="input w-40" value={filters.feature} onChange={e => setFilter('feature', e.target.value)}>
               <option value="">All Features</option>
               {features.map(f => <option key={f._id} value={f._id}>{f.name}</option>)}
             </select>
+            </>
           )}
           {(filters.project || filters.module || filters.feature) && (
             <button
@@ -135,8 +149,19 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {error && (
+        <div role="alert" className="error-banner">
+          <span>{error}</span>
+          <button type="button" onClick={fetchAnalytics} className="btn-secondary btn-sm shrink-0">Retry</button>
+        </div>
+      )}
+
+      {!error && stats && stats.totalBugs === 0 && (
+        <p role="status" className="text-sm text-notion-muted">No bugs yet for this selection — charts will fill in as bugs are reported.</p>
+      )}
+
       {/* Stat Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
           label="Total Bugs"
           value={stats?.totalBugs}
@@ -165,7 +190,7 @@ export default function Dashboard() {
           sub="Watch these"
         />
       </div>
-      <div className="grid grid-cols-2 gap-4 -mt-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 -mt-4">
         <StatCard
           label="Assigned"
           value={stats?.assignedBugs}

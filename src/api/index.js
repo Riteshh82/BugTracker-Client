@@ -5,7 +5,11 @@ export const login = (email, password) =>
 export const register = (data) => api.post("/auth/register", data);
 export const getMe = () => api.get("/auth/me");
 export const updateProfileApi = (data) => api.put("/auth/profile", data);
-export const getUsers = () => api.get("/auth/users");
+// Scoped user lookup only: { projectId } -> owner+members,
+// { search: "<exact email>" } -> exact match only. No params -> empty list.
+export const getUsers = (params = {}) => api.get("/auth/users", { params });
+export const getProjectUsers = (projectId) => getUsers({ projectId });
+export const searchUserByEmail = (email) => getUsers({ search: email });
 export const getProjects = () => api.get("/projects");
 export const getProject = (id) => api.get(`/projects/${id}`);
 export const createProject = (data) => api.post("/projects", data);
